@@ -84,53 +84,39 @@ export async function POST(request: Request) {
   const name = typeof nameValue === 'string' && nameValue.trim()
     ? nameValue.trim()
     : file.name.replace(/\.ics$/i, '') || 'My Calendar';
-  let insertedSchedule: { id?: string; name: string } = { name };
+  const replaceId = form.get('replaceId');
+  const { data: existingSchedules, error: existingSchedulesError } = await client
+    .from('schedules')
+    .select('id, name');
 
-  if ('from' in client) {
-    const replaceId = form.get('replaceId');
-    const { data: existingSchedules } = await client
-      .from('schedules')
-      .select('id, name');
+  if (existingSchedulesError) {
+    return NextResponse.json({ error: existingSchedulesError.message }, { status: 400 });
+  }
 
-    const occupiedNames = new Set(
-      (existingSchedules ?? [])
-        .filter((schedule) => schedule.id !== replaceId)
-        .map((schedule) => schedule.name.trim().toLowerCase()),
-    );
+  const occupiedNames = new Set(
+    (existingSchedules ?? [])
+      .filter((schedule) => schedule.id !== replaceId)
+      .map((schedule) => schedule.name.trim().toLowerCase()),
+  );
 
-    const baseName = name;
-    let uniqueName = baseName;
-    let suffix = 2;
-    while (occupiedNames.has(uniqueName.trim().toLowerCase())) {
-      uniqueName = `${baseName} (${suffix})`;
-      suffix += 1;
-    }
+  const baseName = name;
+  let uniqueName = baseName;
+  let suffix = 2;
+  while (occupiedNames.has(uniqueName.trim().toLowerCase())) {
+    uniqueName = `${baseName} (${suffix})`;
+    suffix += 1;
+  }
 
-    calendar.name = uniqueName;
+  calendar.name = uniqueName;
 
-    const insertResult = await client
-      .from('schedules')
-      .insert({ uid: user.id, name: uniqueName, ics: text })
-      .select('id, name, ics')
-      .single();
+  const { data: insertedSchedule, error: insertError } = await client
+    .from('schedules')
+    .insert({ uid: user.id, name: uniqueName, ics: text })
+    .select('id, name')
+    .single();
 
-    if (insertResult.error?.code === 'PGRST204' || insertResult.error?.code === '42703') {
-      const fallbackInsert = await client
-        .from('schedules')
-        .insert({ uid: user.id, name: uniqueName })
-        .select('id, name')
-        .single();
-      if (fallbackInsert.error) {
-        return NextResponse.json({ error: fallbackInsert.error.message }, { status: 400 });
-      }
-      insertedSchedule = fallbackInsert.data ?? { name: uniqueName };
-    } else if (insertResult.error) {
-      return NextResponse.json({ error: insertResult.error.message }, { status: 400 });
-    } else {
-      insertedSchedule = insertResult.data ?? { name: uniqueName };
-    }
-  } else {
-    calendar.name = name;
+  if (insertError) {
+    return NextResponse.json({ error: insertError.message }, { status: 400 });
   }
 
   return NextResponse.json({

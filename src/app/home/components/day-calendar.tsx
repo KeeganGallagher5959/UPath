@@ -292,6 +292,7 @@ export function DayCalendar({
   const [form, setForm] = useState<EventForm | null>(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
 
   const loadEvents = async () => {
     if (!scheduleId) return
@@ -299,12 +300,11 @@ export function DayCalendar({
     const result = await response.json()
     if (!response.ok) throw new Error(result.error || "Failed to load schedule.")
     setEvents(buildEvents(result.events ?? []))
+    setLoadError(null)
   }
 
   useEffect(() => {
-    if (!scheduleId) {
-      return
-    }
+    if (!scheduleId) return
 
     const controller = new AbortController()
     void fetch(`/api/schedules/${encodeURIComponent(scheduleId)}/events`, {
@@ -314,10 +314,12 @@ export function DayCalendar({
         const result = await response.json()
         if (!response.ok) throw new Error(result.error || "Failed to load schedule.")
         setEvents(buildEvents(result.events ?? []))
+        setLoadError(null)
       })
       .catch((error: unknown) => {
         if (error instanceof DOMException && error.name === "AbortError") return
         setEvents([])
+        setLoadError(error instanceof Error ? error.message : "Failed to load schedule.")
       })
 
     return () => controller.abort()
@@ -401,7 +403,7 @@ export function DayCalendar({
       )}
     >
       <EventCalendar
-        events={events}
+        events={scheduleId ? events : []}
         defaultDate={INITIAL_DATE}
         defaultView="day"
         views={["day"]}
@@ -444,6 +446,12 @@ export function DayCalendar({
           </div>
         </header>
 
+        {scheduleId && loadError && (
+          <p role="alert" className="px-4 pb-2 text-sm text-destructive">
+            Could not load calendar events: {loadError}
+          </p>
+        )}
+
         <div className="flex flex-wrap items-center gap-1 px-2 py-2">
           <div className="flex items-center">
             <EventCalendarNavPrev />
@@ -474,25 +482,25 @@ export function DayCalendar({
           {form && (
             <div className="flex flex-col gap-4">
               <div className="flex flex-col gap-2">
-                <Label htmlFor="edit-event-name">Name</Label>
+                <Label htmlFor="calendar-event-name">Name</Label>
                 <Input
-                  id="edit-event-name"
+                  id="calendar-event-name"
                   value={form.name}
                   onChange={(event) => setForm({ ...form, name: event.target.value })}
                 />
               </div>
               <div className="flex flex-col gap-2">
-                <Label htmlFor="edit-event-location">Location</Label>
+                <Label htmlFor="calendar-event-location">Location</Label>
                 <Input
-                  id="edit-event-location"
+                  id="calendar-event-location"
                   value={form.location}
                   onChange={(event) => setForm({ ...form, location: event.target.value })}
                 />
               </div>
               <div className="flex flex-col gap-2">
-                <Label htmlFor="edit-event-date">Date</Label>
+                <Label htmlFor="calendar-event-date">Date</Label>
                 <Input
-                  id="edit-event-date"
+                  id="calendar-event-date"
                   type="date"
                   value={form.startDate}
                   onChange={(event) => setForm({ ...form, startDate: event.target.value })}
@@ -500,18 +508,18 @@ export function DayCalendar({
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div className="flex flex-col gap-2">
-                  <Label htmlFor="edit-event-start">Starts</Label>
+                  <Label htmlFor="calendar-event-start">Starts</Label>
                   <Input
-                    id="edit-event-start"
+                    id="calendar-event-start"
                     type="time"
                     value={form.startTime}
                     onChange={(event) => setForm({ ...form, startTime: event.target.value })}
                   />
                 </div>
                 <div className="flex flex-col gap-2">
-                  <Label htmlFor="edit-event-end">Ends</Label>
+                  <Label htmlFor="calendar-event-end">Ends</Label>
                   <Input
-                    id="edit-event-end"
+                    id="calendar-event-end"
                     type="time"
                     value={form.endTime}
                     onChange={(event) => setForm({ ...form, endTime: event.target.value })}

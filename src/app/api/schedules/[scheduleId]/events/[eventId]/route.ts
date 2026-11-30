@@ -8,7 +8,11 @@ import { updateEvent, deleteEvent } from "@/lib/ics/editics";
 type Ctx = { params: Promise<{ scheduleId: string; eventId: string }> };
  
 function decode(value: string): string {
-  return value;
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
 }
  
 // GET /api/schedules/:scheduleId/events/:eventId -> one event, found by its UID
@@ -29,8 +33,9 @@ export async function GET(_request: Request, { params }: Ctx) {
     return NextResponse.json({ error: result.error }, { status: result.status });
   }
  
-  const id = decode(eventId);
-  const event = result.calendar.events.find((e) => e.id === id);
+  const event =
+    result.calendar.events.find((e) => e.id === eventId) ??
+    result.calendar.events.find((e) => e.id === decode(eventId));
   if (!event) {
     return NextResponse.json({ error: 'Event not found' }, { status: 404 });
   }
@@ -46,14 +51,13 @@ export async function GET(_request: Request, { params }: Ctx) {
  */
 export async function PUT(request: Request, { params }: Ctx) {
   const { scheduleId, eventId } = await params;
-  const id = decode(eventId);
  
   const body = await request.json().catch(() => null);
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     return NextResponse.json({ error: 'Send the changes as a JSON object' }, { status: 400 });
   }
  
-  const done = await applyEdit(scheduleId, (text) => updateEvent(text, id, body));
+  const done = await applyEdit(scheduleId, (text) => updateEvent(text, eventId, body));
   if ('response' in done) return done.response;
  
   const event = parseIcs(done.text).events.find((e) => e.id === done.id);
@@ -63,9 +67,8 @@ export async function PUT(request: Request, { params }: Ctx) {
 // DELETE /api/schedules/:scheduleId/events/:eventId -> removes the event from the .ics file
 export async function DELETE(_request: Request, { params }: Ctx) {
   const { scheduleId, eventId } = await params;
-  const id = decode(eventId);
  
-  const done = await applyEdit(scheduleId, (text) => deleteEvent(text, id));
+  const done = await applyEdit(scheduleId, (text) => deleteEvent(text, eventId));
   if ('response' in done) return done.response;
  
   return NextResponse.json({ success: true });

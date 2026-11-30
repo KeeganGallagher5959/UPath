@@ -128,19 +128,19 @@ interface Touch {
 function validate(f: Fields, touch: Touch): string | null {
     //Check name field
     if (touch.name) {
-        if (!f.name) return "Name is required.";
-        if (f.name.length > MAX_TEXT_LENGTH) return `Name must be at most ${MAX_TEXT_LENGTH} characters.`;
+        if (!f.name) return "Enter an event name.";
+        if (f.name.length > MAX_TEXT_LENGTH) return `Event name must be ${MAX_TEXT_LENGTH} characters or fewer.`;
     }
     //Check location field
     if (touch.location && f.location.length > MAX_TEXT_LENGTH) {
-        return `Location must be at most ${MAX_TEXT_LENGTH} characters.`;
+        return `Location must be ${MAX_TEXT_LENGTH} characters or fewer.`;
     }
     //Check time related field
     if (touch.timing) {
-        if (!isRealDate(f.startDate)) return "Start date must be a real date like 2026-11-10.";
-        if (!isTime(f.startTime)) return "Start time must be a real time like 11:10.";
+        if (!isRealDate(f.startDate)) return "Choose a valid start date.";
+        if (!isTime(f.startTime)) return "Choose a valid start time.";
         if (!Number.isInteger(f.durationMinutes) || f.durationMinutes < 1) {
-            return "Duration minutes must be a non-negative integer, or end time must be after start time.";
+            return "Choose an end time later than the start time.";
         }
         if (toMinutes(f.startTime) + f.durationMinutes >= 1440) {
             return "The event must end before midnight.";
@@ -148,10 +148,10 @@ function validate(f: Fields, touch: Touch): string | null {
     }
     if (touch.repeat || touch.timing) {
         if (f.days === null && f.until !== null) {
-            return "Until only works for repeating events.";
+            return "An end date only applies to repeating events.";
         }
         if (f.until !== null && (!isRealDate(f.until) || f.until < f.startDate )) {
-            return "Until must be a real date and after the start date.";
+            return "Choose a valid end date on or after the start date.";
         }
     }
     return null;
@@ -184,15 +184,15 @@ function resolveDuration(
     if (durationMinutes !== undefined) {
         return typeof durationMinutes === "number"
             ? { value: durationMinutes }
-            : { error: "Duration must be a number."};
+            : { error: "Enter a valid event duration."};
     }
     if (endTime !== undefined) {
         if (typeof endTime !== "string" || !isTime(endTime)) {
-            return { error: "endTime must be format like 11:39" };
+            return { error: "Choose a valid end time." };
         }
         if (!isTime(startTime)) return { value: fallback };
         const diff = toMinutes(endTime) - toMinutes(startTime);
-        if (diff === 0) return { error: "endTime must start after startTime." };
+        if (diff <= 0) return { error: "Choose an end time later than the start time." };
         return { value: diff };
     }
     return { value: fallback };
@@ -259,7 +259,7 @@ function setProp(
 ) {
     const idx = topLevel(entries, name);
     if (idx >= 0) {
-        if(newLines === null) entries.splice(1);
+        if(newLines === null) entries.splice(idx, 1);
         else entries[idx] = { name, lines: newLines, nested: false };
         return;
     }
@@ -274,6 +274,13 @@ function setProp(
 
 // Position of VEVENT with this UID: start = BEGIN line, end = END line.
 function findBlock(lines: string[], eventId: string): { start: number, end: number } | null {
+    const candidates = new Set([eventId.trim()]);
+    try {
+        candidates.add(decodeURIComponent(eventId).trim());
+    } catch {
+        // A malformed encoded ID can still be an exact calendar ID.
+    }
+
     for (let i = 0; i < lines.length; i++) {
         if (lines[i].trim().toUpperCase() !== "BEGIN:VEVENT") continue;
         let end = -1;
@@ -285,34 +292,13 @@ function findBlock(lines: string[], eventId: string): { start: number, end: numb
         }
         if (end === -1) return null;
 
-        let uid = "";
-        let summary = "";
-        let startDateTime = "";
-        for (let j = i + 1; j < end; j++) {
-            const uidMatch = /^UID(?:;[^:]*)?:(.*)$/i.exec(lines[j].trim());
-            if (uidMatch) {
-                uid = uidMatch[1].trim();
-                let k = j + 1;
-                while (k < end && /^[ \t]/.test(lines[k])) {
-                    uid += lines[k].replace(/^[ \t]/, "");
-                    k++;
-                }
-            }
-
-            const summaryMatch = /^SUMMARY(?:;[^:]*)?:(.*)$/i.exec(lines[j].trim());
-            if (summaryMatch) summary = summaryMatch[1].trim();
-
-            const startMatch = /^DTSTART(?:;[^:]*)?:(.*)$/i.exec(lines[j].trim());
-            if (startMatch) startDateTime = startMatch[1].trim();
-        }
-
-        if (uid.trim() === eventId.trim()) return { start: i, end };
-        if (!uid) {
-            const startDate = startDateTime.slice(0, 8).replace(/^(\d{4})(\d{2})(\d{2})$/, "$1-$2-$3");
-            const startTime = startDateTime.slice(9, 13).replace(/^(\d{2})(\d{2})$/, "$1:$2");
-            const fallbackId = `${summary}|${startDate}T${startTime}`;
-            if (fallbackId === eventId.trim()) return { start: i, end };
-        }
+        const eventText = [
+            "BEGIN:VCALENDAR",
+            ...lines.slice(i, end + 1),
+            "END:VCALENDAR",
+        ].join("\r\n");
+        const parsedId = parseIcs(eventText).events[0]?.id;
+        if (parsedId && candidates.has(parsedId.trim())) return { start: i, end };
         i = end;
     }
     return null;
@@ -323,7 +309,7 @@ function verify(text: string, id: string): EditResult {
   const parsed = parseIcs(text);
   return parsed.events.length > 0
     ? { ok: true, text, id }
-    : fail("invalid", "The edit produced an unreadable event");
+    : fail("invalid", "We couldn't save that change. Check the event details and try again.");
 }
 
 /* --------------------------- Add event --------------------------- */
@@ -426,14 +412,19 @@ function rewriteTiming(entries: Entry[], f:Fields) {
 }
 
 export function updateEvent(text: string, eventId: string, changes: EventChanges): EditResult {
-    if (!changes || typeof changes !== "object") return fail("invalid", "Changes are required.");
+    if (!changes || typeof changes !== "object") return fail("invalid", "Enter an event change before saving.");
 
     const lines = splitLines(text);
-    const blocks = findBlock(lines, eventId);
-    if (!blocks) return fail("not_found", "Event not found.");
-
-    const existing = parseIcs(text).events.find((e) => e.id === eventId);
-    if (!existing) return fail("invalid", "This event can't be edited (has no valid start time.)");
+    const candidates = new Set([eventId.trim()]);
+    try {
+        candidates.add(decodeURIComponent(eventId).trim());
+    } catch {
+        // A malformed encoded ID can still be an exact calendar ID.
+    }
+    const existing = parseIcs(text).events.find((event) => candidates.has(event.id.trim()));
+    if (!existing) return fail("not_found", "This event is no longer available. Refresh the calendar and try again.");
+    const blocks = findBlock(lines, existing.id);
+    if (!blocks) return fail("not_found", "This event is no longer available. Refresh the calendar and try again.");
 
     const touch:Touch = {
         name: changes.name !== undefined,
@@ -447,16 +438,16 @@ export function updateEvent(text: string, eventId: string, changes: EventChanges
 
     const rec = existing.recurrence;
     if (touch.repeat && rec && !existing.supportedRecurrence) {
-        return fail("invalid", "Currently only support weekly repeats.");
+        return fail("invalid", "Only weekly repeating events can be changed here.");
     }
 
     // Resolve every field: the new value if given, current if not.
     const textField = (v: unknown, label: string): string | { error: string } => 
-        typeof v === "string" ? v.trim() : { error: `${label} must be text.` };
+        typeof v === "string" ? v.trim() : { error: `Check the ${label} field and try again.` };
     
     let name = existing.name;
     if (touch.name) {
-        const v = textField(changes.name, "name");
+        const v = textField(changes.name, "event name");
         if (typeof v !== "string") return fail("invalid", v.error);
         name = v;
     }
@@ -473,14 +464,14 @@ export function updateEvent(text: string, eventId: string, changes: EventChanges
 
     let startDate = existing.startDate;
     if (changes.startDate) {
-        const v = textField(changes.startDate, "startDate");
+        const v = textField(changes.startDate, "start date");
         if (typeof v !== "string") return fail("invalid", v.error);
         startDate = v;
     }
 
     let startTime = existing.startTime;
     if (changes.startTime) {
-        const v = textField(changes.startTime, "startTime");
+        const v = textField(changes.startTime, "start time");
         if (typeof v !== "string") return fail("invalid", v.error);
         startTime = v;
     }
@@ -502,7 +493,7 @@ export function updateEvent(text: string, eventId: string, changes: EventChanges
     if (changes.until !== undefined) {
         if (changes.until === null) until = null;
         else {
-            const v = textField(changes.until, "until");
+            const v = textField(changes.until, "end date");
             if (typeof v !== "string") return fail("invalid", v.error);
             until = v;
         }
@@ -538,7 +529,7 @@ export function updateEvent(text: string, eventId: string, changes: EventChanges
 
     const edited = entries.flatMap((e) => e.lines);
     const out = [...lines.slice(0, blocks.start), ...edited, ...lines.slice(blocks.end + 1)];
-    return verify(out.join(eolOf(text)), eventId);
+    return verify(out.join(eolOf(text)), existing.id);
 }
 
 /* --------------------------- Delete event --------------------------- */
