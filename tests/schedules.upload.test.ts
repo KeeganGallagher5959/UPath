@@ -33,14 +33,50 @@ END:VEVENT
 END:VCALENDAR`;
 
 // mocks supabase.auth.getUser()
-function mockSupabase(user: { id: string; email: string } | null) {
+function mockSupabase(
+    user: { id: string; email: string } | null,
+    insertError: { message: string; code: string } | null = null,
+) {
     const getUserMock = jest.fn(async () => ({ data: { user } }));
+    const insertMock = jest.fn();
+    let insertedSchedule: { uid: string; name: string; ics: string } | null = null;
+    type Query = {
+        insert: (values: { uid: string; name: string; ics: string }) => Query;
+        select: (columns: string) => Query;
+        single: () => Promise<{
+            data: { id: string; name: string } | null;
+            error: { message: string; code: string } | null;
+        }>;
+        then: (
+            resolve: (value: { data: { id: string; name: string }[]; error: null }) => unknown,
+            reject?: (reason: unknown) => unknown,
+        ) => Promise<unknown>;
+    };
+    const from = jest.fn(() => {
+        const query = {} as Query;
+        query.insert = jest.fn((values: { uid: string; name: string; ics: string }) => {
+            insertedSchedule = values;
+            insertMock(values);
+            return query;
+        });
+        query.select = jest.fn(() => query);
+        query.single = jest.fn(async () => ({
+            data: insertError || !insertedSchedule
+                ? null
+                : { id: "schedule-id", name: insertedSchedule.name },
+            error: insertError,
+        }));
+        query.then = (resolve, reject) =>
+            Promise.resolve({ data: [], error: null }).then(resolve, reject);
+        return query;
+    });
 
     jest.mocked(createClient).mockResolvedValue({
         auth: { getUser: getUserMock },
+        from,
     } as unknown as Awaited<ReturnType<typeof createClient>>);
 
-    return { getUserMock };
+    return { getUserMock, insertMock };
 }
 
 const user = { id: "user12", email: "student@umass.edu" };
@@ -104,13 +140,18 @@ describe("Upload API (import .ics: POST /api/schedules/upload)", () => {
     });
 
     it("returns the parsed classes with the SPIRE padding removed", async () => {
-        mockSupabase(user);
+        const { insertMock } = mockSupabase(user);
 
         const response = await POST(uploadRequest({ file: icsFile(SAMPLE_ICS), name: "Fall 2026" }));
         const data = await response.json();
 
         expect(response.status).toBe(200);
-        expect(data.schedule).toEqual({ name: "Fall 2026" });
+        expect(data.schedule).toEqual({ id: "schedule-id", name: "Fall 2026" });
+        expect(insertMock).toHaveBeenCalledWith({
+            uid: user.id,
+            name: "Fall 2026",
+            ics: SAMPLE_ICS,
+        });
         expect(data.calendar.events).toHaveLength(2);
         expect(data.calendar.events[0]).toMatchObject({
             name: "COMPSCI 250-02 LEC(12119)",
@@ -131,14 +172,28 @@ describe("Upload API (import .ics: POST /api/schedules/upload)", () => {
         expect(data.calendar.name).toBe("Fall 2026");
     });
 
-    it("falls back to the file name when no name or a blank name is typed", async () => {
+    it("uses the file name when no name or a blank name is typed", async () => {
         mockSupabase(user);
         const noName = await (await POST(uploadRequest({ file: icsFile(SAMPLE_ICS, "My Classes.ICS") }))).json();
         const blankName = await (
             await POST(uploadRequest({ file: icsFile(SAMPLE_ICS, "spire.ics"), name: "   " }))
         ).json();
-        expect(noName.schedule.name).toBe("My Classes");
-        expect(blankName.schedule.name).toBe("spire");
+        expect(noName.calendar.name).toBe("My Classes");
+        expect(blankName.calendar.name).toBe("spire");
+    });
+
+    it("does not report success when the calendar cannot be stored", async () => {
+        const { insertMock } = mockSupabase(user, {
+            code: "42703",
+            message: "column schedules.ics does not exist",
+        });
+
+        const response = await POST(uploadRequest({ file: icsFile(SAMPLE_ICS) }));
+        const data = await response.json();
+
+        expect(response.status).toBe(400);
+        expect(data.error).toBe("column schedules.ics does not exist");
+        expect(insertMock).toHaveBeenCalledWith(expect.objectContaining({ ics: SAMPLE_ICS }));
     });
 
     it("gives every event a unique id and keeps ids already in the file", async () => {

@@ -105,6 +105,40 @@ describe("PUT event", () => {
     expect(res.status).toBe(400);
     expect(updateMock).not.toHaveBeenCalled();
   });
+
+  it("explains that the end time must follow the start time", async () => {
+    const { updateMock } = mockSupabase(user, { select: row, update: saved });
+    const res = await PUT(
+      req("PUT", JSON.stringify({ startTime: "11:00", endTime: "10:00" })),
+      ctx("a%40upath"),
+    );
+
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      error: "Choose an end time later than the start time.",
+    });
+    expect(updateMock).not.toHaveBeenCalled();
+  });
+
+  it("matches an imported event without a UID when its summary has export padding", async () => {
+    const icsWithoutUid = ICS
+      .replace("UID:a@upath\n", "")
+      .replace("SUMMARY:COMPSCI 250-02 LEC\n", "SUMMARY:COMPSCI 250-02 LEC      *\n");
+    const { updateMock } = mockSupabase(user, {
+      select: { data: { id: "s1", name: "Fall", ics: icsWithoutUid }, error: null },
+      update: saved,
+    });
+    const res = await PUT(
+      req("PUT", JSON.stringify({ startTime: "11:00", endTime: "10:00" })),
+      ctx("COMPSCI 250-02 LEC|2026-09-09T10:10"),
+    );
+
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      error: "Choose an end time later than the start time.",
+    });
+    expect(updateMock).not.toHaveBeenCalled();
+  });
 });
 
 describe("DELETE event", () => {
