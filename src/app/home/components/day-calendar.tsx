@@ -5,6 +5,7 @@ import { useEffect, useState } from "react"
 import { format } from "date-fns"
 import {
   Bus,
+  ChevronLeft,
   CalendarDays,
   Flag,
   List,
@@ -26,32 +27,30 @@ import {
   EventCalendarDatePicker,
   EventCalendarNavNext,
   EventCalendarNavPrev,
+  EventCalendarNavToday,
   EventCalendarTitle,
 } from "@/components/reui/event-calendar/event-calendar-nav"
 import type {
   CalendarEvent,
   EventCalendarOccurrence,
 } from "@/components/reui/event-calendar/event-calendar-types"
-import { deduplicateEvents, type IcsEvent, type Weekday } from "@/lib/ics/parseIcs"
+import { deduplicateEvents, type IcsEvent } from "@/lib/ics/parseIcs"
+import { EVENT_COLOR_OPTIONS, getEventColor } from "@/lib/ics/eventColors"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 
-type ClassData = { eventId: string; location: string; building: string }
+type ClassData = {
+  eventId: string
+  location: string
+  building: string
+  colorName: string
+  recurrenceId?: string
+}
 type Mode = "list" | "calendar"
 
 const INITIAL_DATE = new Date("1970-01-01T12:00:00")
-
-const BYDAY: Record<Weekday, string> = {
-  Sunday: "SU",
-  Monday: "MO",
-  Tuesday: "TU",
-  Wednesday: "WE",
-  Thursday: "TH",
-  Friday: "FR",
-  Saturday: "SA",
-}
 
 const WALK_FROM_ILC: Record<string, number> = {
   ILC: 0,
@@ -60,14 +59,6 @@ const WALK_FROM_ILC: Record<string, number> = {
   LGRT: 8,
   Isenberg: 9,
 }
-
-const EVENT_COLORS = [
-  "var(--color-violet-500)",
-  "var(--color-sky-500)",
-  "var(--color-amber-500)",
-  "var(--color-rose-500)",
-  "var(--color-emerald-500)",
-]
 
 function makeDate(date: string, time: string) {
   const value = new Date(`${date}T${time}:00`)
@@ -80,32 +71,43 @@ function buildEvents(events: IcsEvent[]): CalendarEvent<ClassData>[] {
     if (!start) return []
 
     const end = makeDate(event.startDate, event.endTime)
-    const safeEnd = end && end > start
-      ? end
-      : new Date(start.getTime() + Math.max(event.durationMinutes, 1) * 60_000)
+    const safeEnd = event.allDay
+      ? new Date(
+          start.getFullYear(),
+          start.getMonth(),
+          start.getDate() + Math.max(1, Math.ceil(event.durationMinutes / 1440)),
+        )
+      : end && end > start
+        ? end
+        : new Date(start.getTime() + Math.max(event.durationMinutes, 1) * 60_000)
 
-    const recurrence =
-      event.recurrence?.raw ||
-      (event.days.length > 0
-        ? `RRULE:FREQ=WEEKLY;BYDAY=${event.days.map((day) => BYDAY[day]).join(",")}`
-        : undefined)
+    const recurrence = event.recurrence?.raw
     const recurrenceRule =
       recurrence && !/^RRULE:/i.test(recurrence)
         ? `RRULE:${recurrence}`
         : recurrence
+    const [originalDate, originalTime] = event.recurrenceId?.split("T") ?? []
+    const originalStart =
+      originalDate && originalTime ? makeDate(originalDate, originalTime) ?? undefined : undefined
+    const color = getEventColor(event.color) ?? EVENT_COLOR_OPTIONS[index % EVENT_COLOR_OPTIONS.length]
 
     return [{
-      id: event.id,
+      id: event.recurrenceId ? `${event.id}::${event.recurrenceId}` : event.id,
       title: event.name,
       start,
       end: safeEnd,
-      color: EVENT_COLORS[index % EVENT_COLORS.length],
+      allDay: event.allDay,
+      color: color.hex,
       readOnly: true,
       recurrence: recurrenceRule,
+      recurringEventId: event.recurrenceId ? event.id : undefined,
+      originalStart,
       data: {
         eventId: event.id,
         location: event.location,
         building: event.location,
+        colorName: color.name,
+        recurrenceId: event.recurrenceId ?? undefined,
       },
     }]
   })
@@ -113,7 +115,9 @@ function buildEvents(events: IcsEvent[]): CalendarEvent<ClassData>[] {
 
 type EventForm = {
   name: string
+  color: string
   location: string
+  allDay: boolean
   startDate: string
   startTime: string
   endTime: string
@@ -181,7 +185,7 @@ function DayList({
   const { date } = useEventCalendarNavigation()
   const { segments } = useEventCalendarDay<ClassData>(date)
   const stopsByKey = new Map<string, EventCalendarOccurrence<ClassData>>()
-  for (const segment of segments.timed) {
+  for (const segment of [...segments.allDay, ...segments.timed]) {
     const stop = segment.occurrence
     if (!stopsByKey.has(stop.key)) {
       stopsByKey.set(stop.key, stop)
@@ -205,14 +209,18 @@ function DayList({
       {stops.map((stop, i) => {
         const leg = legTo(stop, stops[i + 1])
         const { icon: Icon, avatar, meta } = LEG_STYLES[leg.kind]
+        const RowIcon = stop.event.allDay ? CalendarDays : Icon
+        const rowAvatar = stop.event.allDay
+          ? "bg-muted text-muted-foreground"
+          : avatar
 
         return (
           <li
             key={stop.key}
             className="flex items-center gap-3 border-b border-border/60 px-2 py-3 last:border-b-0"
           >
-            <span className={cn("flex size-10 shrink-0 items-center justify-center rounded-full", avatar)}>
-              <Icon className="size-5" />
+            <span className={cn("flex size-10 shrink-0 items-center justify-center rounded-full", rowAvatar)}>
+              <RowIcon className="size-5" />
             </span>
 
             <div className="min-w-0 flex-1">
@@ -231,14 +239,16 @@ function DayList({
 
             <div className="flex shrink-0 flex-col items-end text-right">
               <span className="text-sm font-semibold tabular-nums">
-                {format(stop.start, "h:mm a")}
+                {stop.event.allDay ? "All day" : format(stop.start, "h:mm a")}
               </span>
-              <span className={cn("text-xs font-medium", meta)}>{leg.label}</span>
+              {!stop.event.allDay && (
+                <span className={cn("text-xs font-medium", meta)}>{leg.label}</span>
+              )}
             </div>
             <Button
               type="button"
               variant="ghost"
-              size="icon-sm"
+              size="icon"
               aria-label={`Edit ${stop.event.title}`}
               onClick={() => onEdit(stop)}
             >
@@ -254,7 +264,9 @@ function DayList({
 function StopCount() {
   const { date } = useEventCalendarNavigation()
   const { segments } = useEventCalendarDay(date)
-  const count = new Set(segments.timed.map((segment) => segment.occurrence.key)).size
+  const count = new Set(
+    [...segments.allDay, ...segments.timed].map((segment) => segment.occurrence.key),
+  ).size
   return (
     <span className="text-xs font-medium text-muted-foreground">
       {count} {count === 1 ? "stop" : "stops"}
@@ -290,6 +302,8 @@ export function DayCalendar({
   const [mode, setMode] = useState<Mode>("list")
   const [editing, setEditing] = useState<EventCalendarOccurrence<ClassData> | null>(null)
   const [form, setForm] = useState<EventForm | null>(null)
+  const [editScope, setEditScope] = useState<"occurrence" | "following" | null>(null)
+  const [scopePromptOpen, setScopePromptOpen] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -327,9 +341,14 @@ export function DayCalendar({
 
   const openEditor = (occurrence: EventCalendarOccurrence<ClassData>) => {
     setEditing(occurrence)
+    const isRecurring = Boolean(occurrence.event.recurrence || occurrence.event.data?.recurrenceId)
+    setEditScope(isRecurring ? null : "following")
+    setScopePromptOpen(false)
     setForm({
       name: occurrence.event.title,
+      color: occurrence.event.data?.colorName ?? EVENT_COLOR_OPTIONS[0].name,
       location: occurrence.event.data?.location ?? "",
+      allDay: occurrence.event.allDay ?? false,
       startDate: localDate(occurrence.start),
       startTime: localTime(occurrence.start),
       endTime: localTime(occurrence.end),
@@ -337,10 +356,22 @@ export function DayCalendar({
     setError(null)
   }
 
-  const saveEvent = async () => {
+  const chooseEditScope = (scope: "occurrence" | "following") => {
+    setEditScope(scope)
+    setScopePromptOpen(false)
+    void saveEvent(scope)
+  }
+
+  const saveEvent = async (scopeChoice?: "occurrence" | "following") => {
     if (!scheduleId || !editing || !form) return
     const eventId = editing.event.data?.eventId
     if (!eventId) return
+    const isRecurring = Boolean(editing.event.recurrence || editing.event.data?.recurrenceId)
+    const scope = scopeChoice ?? editScope
+    if (isRecurring && !scope) {
+      setScopePromptOpen(true)
+      return
+    }
 
     setSaving(true)
     setError(null)
@@ -352,10 +383,20 @@ export function DayCalendar({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             name: form.name,
+            color: form.color,
             location: form.location.trim() ? form.location.trim() : null,
+            allDay: form.allDay,
             startDate: form.startDate,
             startTime: form.startTime,
             endTime: form.endTime,
+            ...(isRecurring && scope
+              ? {
+                  scope,
+                  occurrenceDate:
+                    editing.event.data?.recurrenceId ??
+                    `${localDate(editing.start)}T${localTime(editing.start)}`,
+                }
+              : {}),
           }),
         },
       )
@@ -364,6 +405,8 @@ export function DayCalendar({
       await loadEvents()
       setEditing(null)
       setForm(null)
+      setEditScope(null)
+      setScopePromptOpen(false)
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : "Failed to save event.")
     } finally {
@@ -388,6 +431,8 @@ export function DayCalendar({
       await loadEvents()
       setEditing(null)
       setForm(null)
+      setEditScope(null)
+      setScopePromptOpen(false)
     } catch (deleteError) {
       setError(deleteError instanceof Error ? deleteError.message : "Failed to delete event.")
     } finally {
@@ -453,7 +498,8 @@ export function DayCalendar({
         )}
 
         <div className="flex flex-wrap items-center gap-1 px-2 py-2">
-          <div className="flex items-center">
+          <div className="flex items-center gap-1">
+            <EventCalendarNavToday className="min-w-16 bg-primary px-3 font-semibold text-primary-foreground hover:bg-primary/80" />
             <EventCalendarNavPrev />
             <EventCalendarNavNext />
           </div>
@@ -471,15 +517,42 @@ export function DayCalendar({
           if (!open && !saving) {
             setEditing(null)
             setForm(null)
+            setEditScope(null)
+            setScopePromptOpen(false)
             setError(null)
           }
         }}
       >
-        <DialogContent>
-          <DialogHeader>
+        <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
+          {scopePromptOpen && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label="Back to editing"
+              className="absolute top-3 left-3"
+              onClick={() => setScopePromptOpen(false)}
+            >
+              <ChevronLeft className="size-4" />
+            </Button>
+          )}
+          <DialogHeader className={cn(scopePromptOpen && "pl-10")}>
             <DialogTitle>Edit event</DialogTitle>
           </DialogHeader>
-          {form && (
+          {editing && scopePromptOpen && (
+            <div className="flex flex-col gap-3">
+              <p className="text-sm text-muted-foreground">
+                This event repeats. Which events should your changes apply to?
+              </p>
+              <Button type="button" variant="outline" onClick={() => chooseEditScope("occurrence")}>
+                Only this occurrence
+              </Button>
+              <Button type="button" onClick={() => chooseEditScope("following")}>
+                This and the following
+              </Button>
+            </div>
+          )}
+          {form && !scopePromptOpen && (
             <div className="flex flex-col gap-4">
               <div className="flex flex-col gap-2">
                 <Label htmlFor="calendar-event-name">Name</Label>
@@ -497,6 +570,48 @@ export function DayCalendar({
                   onChange={(event) => setForm({ ...form, location: event.target.value })}
                 />
               </div>
+              <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm font-medium">
+                <input
+                  type="checkbox"
+                  className="size-4 accent-primary"
+                  checked={form.allDay}
+                  onChange={(event) => {
+                    const allDay = event.target.checked
+                    setForm({
+                      ...form,
+                      allDay,
+                      ...(!allDay && form.startTime === "00:00" && form.endTime === "00:00"
+                        ? { startTime: "09:00", endTime: "10:00" }
+                        : {}),
+                    })
+                  }}
+                />
+                <span>All day</span>
+              </label>
+              <div className="flex flex-col gap-2">
+                <Label>Event color</Label>
+                <div role="radiogroup" aria-label="Event color" className="flex flex-wrap gap-3">
+                  {EVENT_COLOR_OPTIONS.map((option) => (
+                    <button
+                      key={option.name}
+                      type="button"
+                      role="radio"
+                      aria-label={option.label}
+                      aria-checked={form.color === option.name}
+                      title={option.label}
+                      onClick={() => setForm({ ...form, color: option.name })}
+                      className={cn(
+                        "size-11 rounded-full border border-border outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+                        form.color === option.name && "ring-2 ring-ring ring-offset-2",
+                      )}
+                      style={{ backgroundColor: option.hex }}
+                    />
+                  ))}
+                </div>
+                <span className="text-sm text-muted-foreground">
+                  {getEventColor(form.color)?.label}
+                </span>
+              </div>
               <div className="flex flex-col gap-2">
                 <Label htmlFor="calendar-event-date">Date</Label>
                 <Input
@@ -506,38 +621,42 @@ export function DayCalendar({
                   onChange={(event) => setForm({ ...form, startDate: event.target.value })}
                 />
               </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div className="flex flex-col gap-2">
-                  <Label htmlFor="calendar-event-start">Starts</Label>
-                  <Input
-                    id="calendar-event-start"
-                    type="time"
-                    value={form.startTime}
-                    onChange={(event) => setForm({ ...form, startTime: event.target.value })}
-                  />
+              {!form.allDay && (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="flex flex-col gap-2">
+                    <Label htmlFor="calendar-event-start">Starts</Label>
+                    <Input
+                      id="calendar-event-start"
+                      type="time"
+                      value={form.startTime}
+                      onChange={(event) => setForm({ ...form, startTime: event.target.value })}
+                    />
+                  </div>
+                  <div className="flex flex-col gap-2">
+                    <Label htmlFor="calendar-event-end">Ends</Label>
+                    <Input
+                      id="calendar-event-end"
+                      type="time"
+                      value={form.endTime}
+                      onChange={(event) => setForm({ ...form, endTime: event.target.value })}
+                    />
+                  </div>
                 </div>
-                <div className="flex flex-col gap-2">
-                  <Label htmlFor="calendar-event-end">Ends</Label>
-                  <Input
-                    id="calendar-event-end"
-                    type="time"
-                    value={form.endTime}
-                    onChange={(event) => setForm({ ...form, endTime: event.target.value })}
-                  />
-                </div>
-              </div>
+              )}
               {error && <p className="text-sm text-destructive">{error}</p>}
               <div className="flex gap-2">
-                <Button
-                  type="button"
-                  variant="destructive"
-                  className="gap-2"
-                  onClick={() => void deleteEvent()}
-                  disabled={saving}
-                >
-                  <Trash2 className="size-4" />
-                  Delete
-                </Button>
+                {editScope !== "occurrence" && (
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    className="gap-2"
+                    onClick={() => void deleteEvent()}
+                    disabled={saving}
+                  >
+                    <Trash2 className="size-4" />
+                    Delete
+                  </Button>
+                )}
                 <Button
                   type="button"
                   className="flex-1"

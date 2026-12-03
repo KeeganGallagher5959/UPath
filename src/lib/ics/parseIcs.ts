@@ -49,14 +49,19 @@ export interface Recurrence {
 export interface IcsEvent {
   id: string;
   name: string;
+  color?: string | null;
   location: string;
   startDate: string; 
   startTime: string; 
   endTime: string; 
+  allDay: boolean;
   durationMinutes: number;
   timezone: string | null;
   days: Weekday[]; //
   recurrence: Recurrence | null;
+  recurrenceId?: string | null;
+  excludedOccurrences?: string[];
+  seriesSegmentId?: string | null;
   supportedRecurrence: boolean; 
   status: string | null;
 }
@@ -293,6 +298,7 @@ export function parseIcs(text: string): ParsedCalendar {
     const dtstart = get("DTSTART");
     const parsedStart = dtstart ? parseDateTime(dtstart.value) : null;
     if (!parsedStart) continue; // can't place an event without a start date.
+    const allDay = dtstart?.params.VALUE?.toUpperCase() === "DATE" || parsedStart.time === null;
 
     const start = parsedStart.isUtc
       ? { ...parsedStart, ...convertUtcToNewYork(parsedStart.date, parsedStart.time ?? "00:00") }
@@ -333,11 +339,25 @@ export function parseIcs(text: string): ParsedCalendar {
         if (parsedEnd.isUtc) endTime = normalizedEndTime;
       }
     }
+    if (allDay) {
+      durationMinutes = Math.max(1440, durationMinutes);
+      endTime = "00:00";
+    }
 
     /** Recurrence: Get from RRULE.*/
     const rruleProp = get("RRULE");
     const recurrence = rruleProp ? parseRrule(rruleProp.value) : null;
     const supportedRecurrence = !recurrence || recurrence.freq === "WEEKLY";
+    const recurrenceIdProp = get("RECURRENCE-ID");
+    const parsedRecurrenceId = recurrenceIdProp ? parseDateTime(recurrenceIdProp.value) : null;
+    const recurrenceIdDateTime = parsedRecurrenceId
+      ? parsedRecurrenceId.isUtc && parsedRecurrenceId.time
+        ? {
+            ...parsedRecurrenceId,
+            ...convertUtcToNewYork(parsedRecurrenceId.date, parsedRecurrenceId.time),
+          }
+        : parsedRecurrenceId
+      : null;
 
     /** Day of the week: If exists in RRULE, sort by weekday, else convert date to weekday and save it.*/
     const dayShift = parsedStart.isUtc ? daysBetween(parsedStart.date, start.date) : 0;
@@ -355,20 +375,42 @@ export function parseIcs(text: string): ParsedCalendar {
     events.push({
       id: get("UID")?.value.trim() || `${name}|${start.date}T${startTime}`,
       name,
+      color: cleanText(get("COLOR")?.value ?? "") || null,
       location: cleanText(get("LOCATION")?.value ?? ""),
       startDate: start.date,
       startTime,
       endTime: endTime ?? fromMinutes(toMinutes(startTime) + durationMinutes),
+      allDay,
       durationMinutes,
       timezone,
       days,
       recurrence,
+      recurrenceId: recurrenceIdDateTime
+        ? `${recurrenceIdDateTime.date}T${recurrenceIdDateTime.time ?? "00:00"}`
+        : null,
+      excludedOccurrences: [],
+      seriesSegmentId: get("X-UPATH-SERIES-SEGMENT")?.value.trim() || null,
       supportedRecurrence,
       status: get("STATUS")?.value.trim() || null,
     });
   }
 
-  return {name: calName, timezone: calTimezone, events};
+  const recurrenceExceptions = new Map<string, Set<string>>();
+  for (const event of events) {
+    if (!event.recurrenceId) continue;
+    const excluded = recurrenceExceptions.get(event.id) ?? new Set<string>();
+    excluded.add(event.recurrenceId);
+    recurrenceExceptions.set(event.id, excluded);
+  }
+
+  return {
+    name: calName,
+    timezone: calTimezone,
+    events: events.map((event) => ({
+      ...event,
+      excludedOccurrences: [...(recurrenceExceptions.get(event.id) ?? [])],
+    })),
+  };
 }
 
 /* ----------------------------- ics cleanup ---------------------------- */
@@ -522,7 +564,12 @@ export function getOccurrences(event: IcsEvent, from: string, to: string): strin
     if (weeksApart % r.interval !== 0) continue;
     seen++;
     if (r.count !== null && seen > r.count) break;
-    if (d >= from) out.push(d);
+    if (
+      d >= from &&
+      !event.excludedOccurrences?.includes(`${d}T${event.startTime}`)
+    ) {
+      out.push(d);
+    }
   }
   return out;
 }
@@ -578,6 +625,21 @@ export function eventsOnDate(events: IcsEvent[], date: string): IcsEvent[] {
 }
 
 /** Remove repeated VEVENT records that represent the same scheduled class. */
+export function eventDeduplicationKey(event: IcsEvent): string {
+  const name = event.name.toLowerCase().replace(/\s+/g, " ").trim();
+  const occurrence =
+    event.recurrence && event.days.length > 0
+      ? [...event.days].sort((a, b) => WEEKDAYS.indexOf(a) - WEEKDAYS.indexOf(b)).join(",")
+      : `date:${event.startDate}`;
+  return [
+    event.seriesSegmentId ?? "",
+    name,
+    event.allDay ? "all-day" : "timed",
+    event.startTime,
+    occurrence,
+  ].join("|");
+}
+
 export function deduplicateEvents(events: IcsEvent[]): IcsEvent[] {
   const seen = new Map<string, number>();
   const output: IcsEvent[] = [];
@@ -585,12 +647,7 @@ export function deduplicateEvents(events: IcsEvent[]): IcsEvent[] {
 
   for (const event of events) {
     if (event.status?.toUpperCase() === "CANCELLED") continue;
-    const name = event.name.toLowerCase().replace(/\s+/g, " ").trim();
-    const occurrence =
-      event.recurrence && event.days.length > 0
-        ? [...event.days].sort((a, b) => WEEKDAYS.indexOf(a) - WEEKDAYS.indexOf(b)).join(",")
-        : `date:${event.startDate}`;
-    const key = [name, event.startTime, occurrence].join("|");
+    const key = eventDeduplicationKey(event);
     const existingIndex = seen.get(key);
 
     if (existingIndex === undefined) {

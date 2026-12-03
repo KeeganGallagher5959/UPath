@@ -9,7 +9,7 @@ import {
   deduplicateEvents,
   setCalendarName,
 } from "../src/lib/ics/parseIcs";
-import { updateEvent, deleteEvent } from "../src/lib/ics/editics";
+import { addEvent, updateEvent, deleteEvent } from "../src/lib/ics/editics";
  
 const SAMPLE = `BEGIN:VCALENDAR
 CALSCALE:GREGORIAN
@@ -157,6 +157,53 @@ END:VCALENDAR`);
     expect(event.days).toEqual(["Monday"]);
     expect(event.recurrence?.until).toBe("2026-09-07");
     expect(getOccurrences(event, "2026-09-01", "2026-09-20")).toEqual(["2026-09-07"]);
+  });
+
+  it("parses all-day dates with an exclusive end date", () => {
+    const calendar = parseIcs(`BEGIN:VCALENDAR
+BEGIN:VEVENT
+UID:two-day-event
+DTSTART;VALUE=DATE:20260601
+DTEND;VALUE=DATE:20260603
+SUMMARY:Two day event
+END:VEVENT
+BEGIN:VEVENT
+UID:single-day-event
+DTSTART;VALUE=DATE:20260604
+SUMMARY:Single day event
+END:VEVENT
+END:VCALENDAR`);
+
+    expect(calendar.events).toMatchObject([
+      {
+        allDay: true,
+        startDate: "2026-06-01",
+        startTime: "00:00",
+        endTime: "00:00",
+        durationMinutes: 2880,
+      },
+      {
+        allDay: true,
+        startDate: "2026-06-04",
+        durationMinutes: 1440,
+      },
+    ]);
+  });
+
+  it("does not deduplicate all-day events with timed midnight events", () => {
+    const event = parseIcs(`BEGIN:VCALENDAR
+BEGIN:VEVENT
+UID:midnight-event
+DTSTART;VALUE=DATE:20260604
+DTEND;VALUE=DATE:20260605
+SUMMARY:Same title
+END:VEVENT
+END:VCALENDAR`).events[0];
+
+    expect(deduplicateEvents([
+      event,
+      { ...event, id: "timed-midnight-event", allDay: false },
+    ])).toHaveLength(2);
   });
 });
  
@@ -312,6 +359,137 @@ describe("deduplicateEvents", () => {
 });
 
 describe("editing events", () => {
+  it("creates an all-day event without a time", () => {
+    const added = addEvent("BEGIN:VCALENDAR\nEND:VCALENDAR", {
+      name: "All-day event",
+      startDate: "2026-06-04",
+      allDay: true,
+    });
+
+    expect(added.ok).toBe(true);
+    if (!added.ok) return;
+    expect(added.text).toContain("DTSTART;VALUE=DATE:20260604");
+    expect(added.text).toContain("DTEND;VALUE=DATE:20260605");
+    expect(parseIcs(added.text).events[0]).toMatchObject({
+      allDay: true,
+      durationMinutes: 1440,
+    });
+  });
+
+  it("converts between timed and all-day events", () => {
+    const text = `BEGIN:VCALENDAR
+BEGIN:VEVENT
+UID:convertible-event
+DTSTART:20260909T090000
+DTEND:20260909T100000
+SUMMARY:Convertible event
+END:VEVENT
+END:VCALENDAR`;
+
+    const madeAllDay = updateEvent(text, "convertible-event", {
+      allDay: true,
+      startDate: "2026-09-10",
+    });
+    expect(madeAllDay.ok).toBe(true);
+    if (!madeAllDay.ok) return;
+    expect(madeAllDay.text).toContain("DTSTART;VALUE=DATE:20260910");
+    expect(madeAllDay.text).toContain("DTEND;VALUE=DATE:20260911");
+    expect(parseIcs(madeAllDay.text).events[0]).toMatchObject({
+      allDay: true,
+      startDate: "2026-09-10",
+      durationMinutes: 1440,
+    });
+
+    const madeTimed = updateEvent(madeAllDay.text, "convertible-event", {
+      allDay: false,
+      startTime: "09:30",
+      endTime: "10:30",
+    });
+    expect(madeTimed.ok).toBe(true);
+    if (!madeTimed.ok) return;
+    expect(parseIcs(madeTimed.text).events[0]).toMatchObject({
+      allDay: false,
+      startTime: "09:30",
+      endTime: "10:30",
+      durationMinutes: 60,
+    });
+  });
+
+  it("keeps the original date-only recurrence ID when editing one all-day occurrence", () => {
+    const text = `BEGIN:VCALENDAR
+BEGIN:VEVENT
+UID:all-day-series
+DTSTART;VALUE=DATE:20260907
+DTEND;VALUE=DATE:20260908
+RRULE:FREQ=WEEKLY;BYDAY=MO;UNTIL=20260928
+SUMMARY:All-day series
+END:VEVENT
+END:VCALENDAR`;
+
+    const updated = updateEvent(text, "all-day-series", {
+      scope: "occurrence",
+      occurrenceDate: "2026-09-14T00:00",
+      allDay: false,
+      startDate: "2026-09-14",
+      startTime: "09:00",
+      endTime: "10:00",
+    });
+
+    expect(updated.ok).toBe(true);
+    if (!updated.ok) return;
+    expect(updated.text).toContain("RECURRENCE-ID;VALUE=DATE:20260914");
+    expect(parseIcs(updated.text).events.find((event) => event.recurrenceId)).toMatchObject({
+      recurrenceId: "2026-09-14T00:00",
+      allDay: false,
+      startTime: "09:00",
+    });
+  });
+
+  it("splits an all-day series into a timed following series", () => {
+    const text = `BEGIN:VCALENDAR
+BEGIN:VEVENT
+UID:all-day-following-series
+DTSTART;VALUE=DATE:20260907
+DTEND;VALUE=DATE:20260908
+RRULE:FREQ=WEEKLY;BYDAY=MO;UNTIL=20260928
+SUMMARY:All-day series
+END:VEVENT
+BEGIN:VEVENT
+UID:all-day-following-series
+RECURRENCE-ID;VALUE=DATE:20260928
+DTSTART;VALUE=DATE:20260929
+DTEND;VALUE=DATE:20260930
+SUMMARY:Moved all-day exception
+END:VEVENT
+END:VCALENDAR`;
+
+    const updated = updateEvent(text, "all-day-following-series", {
+      scope: "following",
+      occurrenceDate: "2026-09-21T00:00",
+      allDay: false,
+      startDate: "2026-09-21",
+      startTime: "09:00",
+      endTime: "10:00",
+    });
+
+    expect(updated.ok).toBe(true);
+    if (!updated.ok) return;
+    const events = parseIcs(updated.text).events;
+    const series = events.filter((event) => event.recurrence);
+    expect(series).toHaveLength(2);
+    expect(series[0]).toMatchObject({
+      allDay: true,
+      recurrence: { until: "2026-09-20" },
+    });
+    expect(series[1]).toMatchObject({ allDay: false, startTime: "09:00" });
+    expect(updated.text).toContain("RECURRENCE-ID:20260928T090000");
+    expect(events.find((event) => event.recurrenceId)).toMatchObject({
+      allDay: false,
+      recurrenceId: "2026-09-28T09:00",
+      startTime: "09:00",
+    });
+  });
+
   it("finds and updates an event by UID", () => {
     const text = `BEGIN:VCALENDAR
 VERSION:2.0
@@ -363,5 +541,246 @@ END:VCALENDAR`;
       { name: "HIST 110" },
     );
     expect(updated.ok).toBe(true);
+  });
+
+  it("updates DTSTART and DTEND on the existing event", () => {
+    const text = `BEGIN:VCALENDAR
+BEGIN:VEVENT
+UID:google-event-1
+DTSTART:20260909T090500
+DTEND:20260909T095500
+SUMMARY:Imported event
+END:VEVENT
+END:VCALENDAR`;
+
+    const updated = updateEvent(text, "google-event-1", {
+      startDate: "2026-09-10",
+      startTime: "10:00",
+      endTime: "11:15",
+    });
+
+    expect(updated.ok).toBe(true);
+    if (!updated.ok) return;
+    const events = parseIcs(updated.text).events;
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      id: "google-event-1",
+      startDate: "2026-09-10",
+      startTime: "10:00",
+      endTime: "11:15",
+    });
+  });
+
+  it("updates all ICS records hidden as duplicates in the calendar", () => {
+    const text = `BEGIN:VCALENDAR
+BEGIN:VEVENT
+UID:class-event-1
+DTSTART:20260909T090500
+DURATION:PT50M
+RRULE:FREQ=WEEKLY;BYDAY=MO,WE,FR
+SUMMARY:Class
+END:VEVENT
+BEGIN:VEVENT
+UID:class-event-2
+DTSTART:20260909T090500
+DURATION:PT50M
+RRULE:FREQ=WEEKLY;BYDAY=MO,WE,FR
+SUMMARY:Class
+LOCATION:Science Building
+END:VEVENT
+END:VCALENDAR`;
+
+    const updated = updateEvent(text, "class-event-1", { name: "Renamed class" });
+
+    expect(updated.ok).toBe(true);
+    if (!updated.ok) return;
+    const events = parseIcs(updated.text).events;
+    expect(events).toHaveLength(2);
+    expect(events.map((event) => event.name)).toEqual(["Renamed class", "Renamed class"]);
+    expect(deduplicateEvents(events)).toHaveLength(1);
+  });
+
+  it("edits one recurring occurrence without changing the rest of the series", () => {
+    const text = `BEGIN:VCALENDAR
+BEGIN:VEVENT
+UID:weekly-class
+DTSTART:20260907T090000
+DURATION:PT1H
+RRULE:FREQ=WEEKLY;BYDAY=MO;UNTIL=20261214
+SUMMARY:Weekly class
+END:VEVENT
+END:VCALENDAR`;
+
+    const updated = updateEvent(text, "weekly-class", {
+      scope: "occurrence",
+      occurrenceDate: "2026-09-14T09:00",
+      name: "One changed class",
+      startDate: "2026-09-14",
+      startTime: "10:00",
+      endTime: "11:00",
+    });
+
+    expect(updated.ok).toBe(true);
+    if (!updated.ok) return;
+    const events = parseIcs(updated.text).events;
+    const series = events.find((event) => event.recurrence);
+    const override = events.find((event) => event.recurrenceId);
+    expect(series).toBeDefined();
+    expect(override).toMatchObject({
+      id: "weekly-class",
+      name: "One changed class",
+      startDate: "2026-09-14",
+      startTime: "10:00",
+      recurrenceId: "2026-09-14T09:00",
+    });
+    expect(getOccurrences(series!, "2026-09-14", "2026-09-14")).toEqual([]);
+    expect(getOccurrences(series!, "2026-09-21", "2026-09-21")).toEqual(["2026-09-21"]);
+    expect(getOccurrences(override!, "2026-09-14", "2026-09-14")).toEqual(["2026-09-14"]);
+  });
+
+  it("splits a recurring series so this and later occurrences change", () => {
+    const text = `BEGIN:VCALENDAR
+BEGIN:VEVENT
+UID:weekly-class
+DTSTART:20260907T090000
+DURATION:PT1H
+RRULE:FREQ=WEEKLY;BYDAY=MO;UNTIL=20261214
+SUMMARY:Weekly class
+LOCATION:Old Hall
+END:VEVENT
+BEGIN:VEVENT
+UID:weekly-class
+RECURRENCE-ID:20260914T090000
+DTSTART:20260914T080000
+DURATION:PT1H
+SUMMARY:Past exception
+LOCATION:Past Room
+END:VEVENT
+BEGIN:VEVENT
+UID:weekly-class
+RECURRENCE-ID:20260928T090000
+DTSTART:20260928T093000
+DURATION:PT1H
+SUMMARY:Future exception
+LOCATION:Future Room
+END:VEVENT
+END:VCALENDAR`;
+
+    const updated = updateEvent(text, "weekly-class", {
+      scope: "following",
+      occurrenceDate: "2026-09-21T09:00",
+      name: "Weekly class",
+      location: "New Hall",
+      startDate: "2026-09-21",
+      startTime: "10:00",
+      endTime: "11:00",
+    });
+
+    expect(updated.ok).toBe(true);
+    if (!updated.ok) return;
+    const events = parseIcs(updated.text).events;
+    const series = events.filter((event) => event.recurrence);
+    expect(series).toHaveLength(2);
+    expect(series[0]).toMatchObject({
+      id: "weekly-class",
+      name: "Weekly class",
+      location: "Old Hall",
+      recurrence: { until: "2026-09-20" },
+    });
+    expect(series[1]).toMatchObject({
+      name: "Weekly class",
+      location: "New Hall",
+      startDate: "2026-09-21",
+      startTime: "10:00",
+      recurrence: { until: "2026-12-14" },
+    });
+    expect(series[1].id).not.toBe(series[0].id);
+    expect(events.find((event) => event.name === "Past exception")?.id).toBe("weekly-class");
+    expect(events.find((event) => event.recurrenceId === "2026-09-28T10:00")).toMatchObject({
+      id: series[1].id,
+      name: "Weekly class",
+      location: "New Hall",
+      startTime: "10:00",
+    });
+    expect(deduplicateEvents(events)).toHaveLength(4);
+    expect(getOccurrences(series[0], "2026-09-14", "2026-09-14")).toEqual([]);
+    expect(getOccurrences(series[0], "2026-09-21", "2026-09-21")).toEqual([]);
+    expect(getOccurrences(series[1], "2026-09-21", "2026-09-21")).toEqual(["2026-09-21"]);
+    expect(getOccurrences(series[1], "2026-09-28", "2026-09-28")).toEqual([]);
+  });
+
+  it("preserves COUNT when splitting a recurring series", () => {
+    const text = `BEGIN:VCALENDAR
+BEGIN:VEVENT
+UID:counted-series
+DTSTART:20260907T090000
+DURATION:PT1H
+RRULE:FREQ=WEEKLY;BYDAY=MO;COUNT=4
+SUMMARY:Counted class
+END:VEVENT
+END:VCALENDAR`;
+
+    const updated = updateEvent(text, "counted-series", {
+      scope: "following",
+      occurrenceDate: "2026-09-21T09:00",
+      location: "New Hall",
+    });
+
+    expect(updated.ok).toBe(true);
+    if (!updated.ok) return;
+    const series = parseIcs(updated.text).events.filter((event) => event.recurrence);
+    expect(series).toHaveLength(2);
+    expect(series[0].recurrence?.count).toBe(2);
+    expect(series[1].recurrence?.count).toBe(2);
+    expect(getOccurrences(series[0], "2026-09-01", "2026-09-30")).toEqual([
+      "2026-09-07",
+      "2026-09-14",
+    ]);
+    expect(getOccurrences(series[1], "2026-09-01", "2026-09-30")).toEqual([
+      "2026-09-21",
+      "2026-09-28",
+    ]);
+  });
+
+  it("updates and removes an event color", () => {
+    const text = `BEGIN:VCALENDAR
+BEGIN:VEVENT
+UID:colored-event
+DTSTART:20260909T090000
+DURATION:PT1H
+COLOR:blueviolet
+SUMMARY:Colored event
+END:VEVENT
+END:VCALENDAR`;
+
+    const updated = updateEvent(text, "colored-event", { color: "darkorange" });
+    expect(updated.ok).toBe(true);
+    if (!updated.ok) return;
+    expect(parseIcs(updated.text).events[0].color).toBe("darkorange");
+
+    const cleared = updateEvent(updated.text, "colored-event", { color: null });
+    expect(cleared.ok).toBe(true);
+    if (!cleared.ok) return;
+    expect(parseIcs(cleared.text).events[0].color).toBeNull();
+    expect(cleared.text).not.toContain("COLOR:");
+  });
+
+  it("rejects unsafe or invalid event colors", () => {
+    const text = `BEGIN:VCALENDAR
+BEGIN:VEVENT
+UID:colored-event
+DTSTART:20260909T090000
+DURATION:PT1H
+SUMMARY:Colored event
+END:VEVENT
+END:VCALENDAR`;
+
+    const updated = updateEvent(text, "colored-event", { color: "red; background:url(x)" });
+
+    expect(updated).toMatchObject({
+      ok: false,
+      code: "invalid",
+      error: "Choose a supported event color.",
+    });
   });
 });

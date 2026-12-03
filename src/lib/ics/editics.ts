@@ -8,14 +8,20 @@ import {
     escapeText,
     foldLine,
     generateUid,
+    eventDeduplicationKey,
+    getOccurrences,
     parseIcs,
+    type IcsEvent,
     type Weekday
 } from "./parseIcs"
+import { getEventColor } from "./eventColors"
 
 export interface EventInput {
     name: string;
+    color?: string;
     startDate: string; // "YYYY-MM-DD", the first day of the event
-    startTime: string; // "HH:mm", 24-hour
+    startTime?: string; // "HH:mm", required for timed events
+    allDay?: boolean;
     location?: string;
     endTime?: string; // "HH:mm", same day, after startTime
     durationMinutes?: number; // used instead of endTime
@@ -27,11 +33,15 @@ export interface EventChanges {
     name?: string;
     startDate?: string;
     startTime?: string;
+    allDay?: boolean;
     location?: string | null;
+    color?: string | null;
     endTime?: string;
     durationMinutes?: number;
     days?: Weekday[] | null;
     until?: string | null;
+    scope?: "occurrence" | "following";
+    occurrenceDate?: string;
 }
  
 export type EditResult =
@@ -84,6 +94,7 @@ function fromMinutes(total: number): string {
  
 const dtValue = (date: string, time: string) =>
     `${date.replace(/-/g, "")}T${time.replace(":", "")}00`;
+const dateValue = (date: string) => date.replace(/-/g, "");
  
 const durationValue = (minutes: number) => `PT${Math.floor(minutes / 60)}H${minutes % 60}M`;
  
@@ -108,9 +119,11 @@ function buildRrule(f: Fields): string {
 
 interface Fields {
     name: string,
+    color: string;
     location: string,
     startDate: string;
     startTime: string;
+    allDay: boolean;
     durationMinutes: number;
     days: Weekday[] | null;
     until: string | null;
@@ -120,6 +133,7 @@ interface Fields {
 
 interface Touch {
     name: boolean;
+    color: boolean;
     location: boolean;
     timing: boolean;
     repeat: boolean;
@@ -131,6 +145,9 @@ function validate(f: Fields, touch: Touch): string | null {
         if (!f.name) return "Enter an event name.";
         if (f.name.length > MAX_TEXT_LENGTH) return `Event name must be ${MAX_TEXT_LENGTH} characters or fewer.`;
     }
+    if (touch.color && f.color && !getEventColor(f.color)) {
+        return "Choose a supported event color.";
+    }
     //Check location field
     if (touch.location && f.location.length > MAX_TEXT_LENGTH) {
         return `Location must be ${MAX_TEXT_LENGTH} characters or fewer.`;
@@ -138,12 +155,18 @@ function validate(f: Fields, touch: Touch): string | null {
     //Check time related field
     if (touch.timing) {
         if (!isRealDate(f.startDate)) return "Choose a valid start date.";
-        if (!isTime(f.startTime)) return "Choose a valid start time.";
-        if (!Number.isInteger(f.durationMinutes) || f.durationMinutes < 1) {
-            return "Choose an end time later than the start time.";
-        }
-        if (toMinutes(f.startTime) + f.durationMinutes >= 1440) {
-            return "The event must end before midnight.";
+        if (f.allDay) {
+            if (!Number.isInteger(f.durationMinutes) || f.durationMinutes < 1440) {
+                return "Choose a valid all-day duration.";
+            }
+        } else {
+            if (!isTime(f.startTime)) return "Choose a valid start time.";
+            if (!Number.isInteger(f.durationMinutes) || f.durationMinutes < 1) {
+                return "Choose an end time later than the start time.";
+            }
+            if (toMinutes(f.startTime) + f.durationMinutes >= 1440) {
+                return "The event must end before midnight.";
+            }
         }
     }
     if (touch.repeat || touch.timing) {
@@ -272,6 +295,37 @@ function setProp(
     entries.splice(at, 0, { name, lines: newLines, nested: false });
 }
 
+interface EventBlock {
+    start: number;
+    end: number;
+    event: IcsEvent;
+}
+
+function findBlocks(lines: string[]): EventBlock[] {
+    const blocks: EventBlock[] = [];
+    for (let i = 0; i < lines.length; i++) {
+        if (lines[i].trim().toUpperCase() !== "BEGIN:VEVENT") continue;
+        let end = -1;
+        for (let j = i + 1; j < lines.length; j++) {
+            if (lines[j].trim().toUpperCase() === "END:VEVENT") {
+                end = j;
+                break;
+            }
+        }
+        if (end === -1) return blocks;
+
+        const eventText = [
+            "BEGIN:VCALENDAR",
+            ...lines.slice(i, end + 1),
+            "END:VCALENDAR",
+        ].join("\r\n");
+        const event = parseIcs(eventText).events[0];
+        if (event) blocks.push({ start: i, end, event });
+        i = end;
+    }
+    return blocks;
+}
+
 // Position of VEVENT with this UID: start = BEGIN line, end = END line.
 function findBlock(lines: string[], eventId: string): { start: number, end: number } | null {
     const candidates = new Set([eventId.trim()]);
@@ -280,28 +334,8 @@ function findBlock(lines: string[], eventId: string): { start: number, end: numb
     } catch {
         // A malformed encoded ID can still be an exact calendar ID.
     }
-
-    for (let i = 0; i < lines.length; i++) {
-        if (lines[i].trim().toUpperCase() !== "BEGIN:VEVENT") continue;
-        let end = -1;
-        for (let j = i+1; j < lines.length; j++) {
-            if (lines[j].trim().toUpperCase() === "END:VEVENT") {
-                end = j;
-                break;
-            }
-        }
-        if (end === -1) return null;
-
-        const eventText = [
-            "BEGIN:VCALENDAR",
-            ...lines.slice(i, end + 1),
-            "END:VCALENDAR",
-        ].join("\r\n");
-        const parsedId = parseIcs(eventText).events[0]?.id;
-        if (parsedId && candidates.has(parsedId.trim())) return { start: i, end };
-        i = end;
-    }
-    return null;
+    const block = findBlocks(lines).find(({ event }) => candidates.has(event.id.trim()));
+    return block ? { start: block.start, end: block.end } : null;
 }
 
 /** Final safety check: the edited text must still contain a readable event. */
@@ -318,11 +352,19 @@ function buildEventLines(f: Fields, uid: string): string[] {
         "BEGIN:VEVENT",
         `UID:${uid}`,
         `DTSTAMP:${stamp()}`,
-        `DTSTART:${dtValue(f.startDate, f.startTime)}`,
-        `DURATION:${durationValue(f.durationMinutes)}`,
+        ...(f.allDay
+            ? [
+                `DTSTART;VALUE=DATE:${dateValue(f.startDate)}`,
+                `DTEND;VALUE=DATE:${dateValue(shiftDate(f.startDate, Math.max(1, Math.ceil(f.durationMinutes / 1440))))}`,
+            ]
+            : [
+                `DTSTART:${dtValue(f.startDate, f.startTime)}`,
+                `DURATION:${durationValue(f.durationMinutes)}`,
+            ]),
     ];
     if (f.days) lines.push(`RRULE:${buildRrule(f)}`);
     if (f.location) lines.push(`LOCATION:${escapeText(f.location)}`);
+    if (f.color) lines.push(`COLOR:${f.color}`);
     lines.push("STATUS:CONFIRMED", ...fold(`SUMMARY:${escapeText(f.name)}`), "END:VEVENT");
     return lines;
 }
@@ -337,10 +379,24 @@ export function addEvent(text: string, input: EventInput): EditResult {
     
     //Check inserted event
     const str = (v:unknown) => (typeof v === "string" ? v.trim() : "");
-    const startTime = str(input.startTime);
+    if (input.allDay !== undefined && typeof input.allDay !== "boolean") {
+        return fail("invalid", "Choose whether the event lasts all day.");
+    }
+    const allDay = input.allDay ?? false;
+    const startTime = allDay ? "00:00" : str(input.startTime);
+    if (allDay && input.durationMinutes !== undefined && typeof input.durationMinutes !== "number") {
+        return fail("invalid", "Enter a valid event duration.");
+    }
+    const colorName = str(input.color);
+    if (colorName && !getEventColor(colorName)) {
+        return fail("invalid", "Choose a supported event color.");
+    }
 
     if (input.location !== undefined && typeof input.location !== "string") {
         return fail("invalid", "Location must be text.");
+    }
+    if (input.color !== undefined && typeof input.color !== "string") {
+        return fail("invalid", "Choose a supported event color.");
     }
 
     let days: Weekday[] | null = null;
@@ -356,14 +412,18 @@ export function addEvent(text: string, input: EventInput): EditResult {
         until = input.until.trim();
     }
 
-    const dur = resolveDuration(startTime, input.durationMinutes, input.endTime, DEFAULT_DURATION_MINUTES);
+    const dur = allDay
+        ? { value: typeof input.durationMinutes === "number" ? input.durationMinutes : 1440 }
+        : resolveDuration(startTime, input.durationMinutes, input.endTime, DEFAULT_DURATION_MINUTES);
     if ("error" in dur) return fail("invalid", dur.error);
 
     const fields: Fields = {
         name: str(input.name),
+        color: getEventColor(colorName)?.name ?? "",
         location: str(input.location),
         startDate: str(input.startDate),
         startTime,
+        allDay,
         durationMinutes: dur.value,
         days,
         until,
@@ -371,7 +431,13 @@ export function addEvent(text: string, input: EventInput): EditResult {
         count: null,
     };
 
-    const error = validate(fields, { name: true, location: true, timing: true, repeat: true})
+    const error = validate(fields, {
+        name: true,
+        color: input.color !== undefined,
+        location: true,
+        timing: true,
+        repeat: true,
+    })
     if (error) return fail("invalid", error);
 
     const uid = generateUid();
@@ -385,6 +451,13 @@ function rewriteTiming(entries: Entry[], f:Fields) {
     // Start time
     const startIdx = topLevel(entries, "DTSTART");
     const old = entries[startIdx];
+    if (f.allDay) {
+        const durationDays = Math.max(1, Math.ceil(f.durationMinutes / 1440));
+        setProp(entries, "DTSTART", [`DTSTART;VALUE=DATE:${dateValue(f.startDate)}`]);
+        setProp(entries, "DTEND", [`DTEND;VALUE=DATE:${dateValue(shiftDate(f.startDate, durationDays))}`]);
+        setProp(entries, "DURATION", null);
+        return;
+    }
     const zulu = /Z$/i.test(valueOf(old).trim()) ? "Z" : ""; // z at the end of date to indicate UTC
     const head =headOf(old).replace(/;VALUE=DATE(?=;|$)/i, ""); //drop all-day marker
     entries[startIdx] = {
@@ -400,8 +473,8 @@ function rewriteTiming(entries: Entry[], f:Fields) {
         const endZulu = /Z$/i.test(valueOf(oldEnd).trim()) ? "Z" : "";
         const endHead = headOf(oldEnd).replace(/;VALUE=DATE(?=;|$)/i, "");
         const endTIme = fromMinutes(toMinutes(f.startTime) + f.durationMinutes);
-        entries[startIdx] = {
-        name: "DTSTART",
+        entries[endIdx] = {
+        name: "DTEND",
         nested: false,
         lines: [`${endHead}:${dtValue(f.startDate, endTIme)}${endZulu}`]
         };
@@ -411,8 +484,377 @@ function rewriteTiming(entries: Entry[], f:Fields) {
     }
 }
 
+function applyTouchedChanges(entries: Entry[], fields: Fields, touch: Touch) {
+    if (touch.name) setProp(entries, "SUMMARY", fold(`SUMMARY:${escapeText(fields.name)}`));
+    if (touch.color) {
+        setProp(entries, "COLOR", fields.color ? [`COLOR:${fields.color}`] : null);
+    }
+    if (touch.location) {
+        setProp(entries, "LOCATION", fields.location ? fold(`LOCATION:${escapeText(fields.location)}`) : null);
+    }
+    if (touch.timing) rewriteTiming(entries, fields);
+    if (touch.repeat) {
+        setProp(
+            entries,
+            "RRULE",
+            fields.days ? [`RRULE:${buildRrule(fields)}`] : null,
+            ["DTSTART", "DURATION", "DTEND"],
+        );
+    }
+}
+
+function buildOccurrenceLines(
+    fields: Fields,
+    uid: string,
+    occurrenceDate: string,
+    segmentId?: string | null,
+    recurrenceAllDay = fields.allDay,
+): string[] {
+    const [date, time] = occurrenceDate.split("T");
+    return [
+        "BEGIN:VEVENT",
+        `UID:${uid}`,
+        ...(segmentId ? [`X-UPATH-SERIES-SEGMENT:${segmentId}`] : []),
+        ...(recurrenceAllDay
+            ? [`RECURRENCE-ID;VALUE=DATE:${dateValue(date)}`]
+            : [`RECURRENCE-ID:${dtValue(date, time)}`]),
+        `DTSTAMP:${stamp()}`,
+        ...(fields.allDay
+            ? [
+                `DTSTART;VALUE=DATE:${dateValue(fields.startDate)}`,
+                `DTEND;VALUE=DATE:${dateValue(shiftDate(fields.startDate, Math.max(1, Math.ceil(fields.durationMinutes / 1440))))}`,
+            ]
+            : [
+                `DTSTART:${dtValue(fields.startDate, fields.startTime)}`,
+                `DURATION:${durationValue(fields.durationMinutes)}`,
+            ]),
+        ...(fields.location ? [`LOCATION:${escapeText(fields.location)}`] : []),
+        ...(fields.color && getEventColor(fields.color) ? [`COLOR:${fields.color}`] : []),
+        "STATUS:CONFIRMED",
+        ...fold(`SUMMARY:${escapeText(fields.name)}`),
+        "END:VEVENT",
+    ];
+}
+
+function shiftDate(date: string, days: number): string {
+    const shifted = new Date(`${date}T00:00:00Z`);
+    shifted.setUTCDate(shifted.getUTCDate() + days);
+    return `${shifted.getUTCFullYear()}-${String(shifted.getUTCMonth() + 1).padStart(2, "0")}-${String(shifted.getUTCDate()).padStart(2, "0")}`;
+}
+
+function daysBetweenDates(start: string, end: string): number {
+    return Math.round((Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`)) / 86_400_000);
+}
+
+function updateOccurrence(
+    text: string,
+    lines: string[],
+    blocks: EventBlock[],
+    existing: IcsEvent,
+    occurrenceDate: string,
+    fields: Fields,
+    touch: Touch,
+): EditResult {
+    const uidByStart = new Map<number, string>();
+    const segmentByUid = new Map<string, string | null>();
+    for (const block of blocks) {
+        const entries = toEntries(lines.slice(block.start, block.end + 1));
+        const uidIndex = topLevel(entries, "UID");
+        const uid = uidIndex >= 0 ? valueOf(entries[uidIndex]).trim() : generateUid();
+        if (uidIndex < 0) setProp(entries, "UID", [`UID:${uid}`], ["BEGIN"]);
+        uidByStart.set(block.start, uid);
+        segmentByUid.set(uid, block.event.seriesSegmentId ?? null);
+    }
+
+    const primaryBlock = blocks.find((block) => block.event.id === existing.id) ?? blocks[0];
+    const resultId = uidByStart.get(primaryBlock.start) ?? existing.id;
+    for (const block of [...blocks].reverse()) {
+        const entries = toEntries(lines.slice(block.start, block.end + 1));
+        const uid = uidByStart.get(block.start);
+        if (uid && topLevel(entries, "UID") < 0) {
+            setProp(entries, "UID", [`UID:${uid}`], ["BEGIN"]);
+        }
+        const edited = entries.flatMap((entry) => entry.lines);
+        lines.splice(block.start, block.end - block.start + 1, ...edited);
+    }
+
+    const seriesIds = new Set(uidByStart.values());
+    const overrides = findBlocks(lines).filter(
+        ({ event }) => seriesIds.has(event.id) && event.recurrenceId === occurrenceDate,
+    );
+    for (const block of [...overrides].reverse()) {
+        const entries = toEntries(lines.slice(block.start, block.end + 1));
+        const segmentId = segmentByUid.get(block.event.id);
+        setProp(
+            entries,
+            "X-UPATH-SERIES-SEGMENT",
+            segmentId ? [`X-UPATH-SERIES-SEGMENT:${segmentId}`] : null,
+            ["UID"],
+        );
+        applyTouchedChanges(entries, fields, touch);
+        const edited = entries.flatMap((entry) => entry.lines);
+        lines.splice(block.start, block.end - block.start + 1, ...edited);
+    }
+
+    const overriddenIds = new Set(overrides.map(({ event }) => event.id));
+    const newOverrides = [...seriesIds]
+        .filter((uid) => !overriddenIds.has(uid))
+        .map((uid) =>
+            buildOccurrenceLines(fields, uid, occurrenceDate, segmentByUid.get(uid), existing.allDay),
+        );
+    if (newOverrides.length > 0) {
+        const endIndex = lines.map((line) => line.trim().toUpperCase()).lastIndexOf("END:VCALENDAR");
+        if (endIndex < 0) return fail("invalid", "Not a valid file.");
+        lines.splice(endIndex, 0, ...newOverrides.flat());
+    }
+
+    return verify(lines.join(eolOf(text)), resultId);
+}
+
+interface FollowingPlan {
+    block: EventBlock;
+    oldUid: string;
+    newUid: string;
+    oldCount: number;
+    keepOld: boolean;
+    dateShift: number;
+    segmentId: string | null;
+    oldFields: Fields;
+    newFields: Fields;
+}
+
+function shiftWeekdays(days: Weekday[], shift: number): Weekday[] {
+    const offset = ((shift % WEEKDAYS.length) + WEEKDAYS.length) % WEEKDAYS.length;
+    return days.map((day) => WEEKDAYS[(WEEKDAYS.indexOf(day) + offset) % WEEKDAYS.length]);
+}
+
+function setUid(entries: Entry[], uid: string) {
+    setProp(entries, "UID", [`UID:${uid}`], ["BEGIN"]);
+}
+
+function setSegmentId(entries: Entry[], segmentId: string | null) {
+    setProp(
+        entries,
+        "X-UPATH-SERIES-SEGMENT",
+        segmentId ? [`X-UPATH-SERIES-SEGMENT:${segmentId}`] : null,
+        ["UID"],
+    );
+}
+
+function updateFollowing(
+    text: string,
+    lines: string[],
+    blocks: EventBlock[],
+    occurrenceDate: string,
+    fields: Fields,
+    changes: EventChanges,
+    touch: Touch,
+): EditResult {
+    const [selectedDate] = occurrenceDate.split("T");
+    const previousDate = shiftDate(selectedDate, -1);
+    const nextStartDate = changes.startDate !== undefined ? fields.startDate : selectedDate;
+    const dateShift = daysBetweenDates(selectedDate, nextStartDate);
+    const newSegmentByGroup = new Map<string, string>();
+    const newUidBySource = new Map<string, string>();
+
+    const plans: FollowingPlan[] = [];
+    for (const block of blocks) {
+        const recurrence = block.event.recurrence;
+        if (!recurrence || !block.event.supportedRecurrence) continue;
+
+        const occurrences = getOccurrences(
+            { ...block.event, excludedOccurrences: [] },
+            selectedDate,
+            selectedDate,
+        );
+        if (occurrences.length === 0) continue;
+
+        const entries = toEntries(lines.slice(block.start, block.end + 1));
+        const uidIndex = topLevel(entries, "UID");
+        const hadUid = uidIndex >= 0 && valueOf(entries[uidIndex]).trim() !== "";
+        const oldUid = hadUid ? valueOf(entries[uidIndex]).trim() : generateUid();
+        const oldCount = getOccurrences(
+            { ...block.event, excludedOccurrences: [] },
+            block.event.startDate,
+            previousDate,
+        ).length;
+        const keepOld = oldCount > 0;
+        const sourceKey = hadUid ? oldUid : `block:${block.start}`;
+        let newUid = oldUid;
+        let segmentId = block.event.seriesSegmentId ?? null;
+
+        if (keepOld) {
+            newUid = newUidBySource.get(sourceKey) ?? generateUid();
+            newUidBySource.set(sourceKey, newUid);
+            const groupKey = eventDeduplicationKey(block.event);
+            segmentId = newSegmentByGroup.get(groupKey) ?? generateUid();
+            newSegmentByGroup.set(groupKey, segmentId);
+        }
+
+        const nextDays = changes.days !== undefined
+            ? fields.days
+            : shiftWeekdays(block.event.days, dateShift);
+        const nextUntil = changes.until !== undefined
+            ? fields.until
+            : recurrence.until
+                ? shiftDate(recurrence.until, dateShift)
+                : null;
+        const nextCount = recurrence.count === null
+            ? null
+            : Math.max(1, recurrence.count - oldCount);
+        const newFields: Fields = {
+            ...fields,
+            startDate: nextStartDate,
+            startTime: changes.startTime !== undefined ? fields.startTime : block.event.startTime,
+            durationMinutes:
+                changes.durationMinutes !== undefined || changes.endTime !== undefined
+                    ? fields.durationMinutes
+                    : block.event.durationMinutes,
+            allDay: changes.allDay !== undefined ? fields.allDay : block.event.allDay,
+            name: changes.name !== undefined ? fields.name : block.event.name,
+            color: changes.color !== undefined ? fields.color : block.event.color ?? "",
+            location: changes.location !== undefined ? fields.location : block.event.location,
+            days: nextDays,
+            until: nextUntil,
+            interval: recurrence.interval,
+            count: nextCount,
+        };
+        const oldFields: Fields = {
+            name: block.event.name,
+            color: block.event.color ?? "",
+            location: block.event.location,
+            startDate: block.event.startDate,
+            startTime: block.event.startTime,
+            allDay: block.event.allDay,
+            durationMinutes: block.event.durationMinutes,
+            days: block.event.days,
+            until: recurrence.count === null ? previousDate : null,
+            interval: recurrence.interval,
+            count: recurrence.count === null ? null : oldCount,
+        };
+
+        plans.push({
+            block,
+            oldUid,
+            newUid,
+            oldCount,
+            keepOld,
+            dateShift,
+            segmentId,
+            oldFields,
+            newFields,
+        });
+    }
+
+    if (plans.length === 0) {
+        return fail("invalid", "This date is not a supported occurrence of the selected event.");
+    }
+
+    const primaryPlan = plans.find(({ block }) => block.event.id === blocks[0].event.id) ?? plans[0];
+    const mappedOverrides = new Map<string, FollowingPlan>();
+    for (const plan of plans) mappedOverrides.set(plan.oldUid, plan);
+
+    const appended = new Map<string, string[]>();
+    for (const plan of [...plans].reverse()) {
+        const original = lines.slice(plan.block.start, plan.block.end + 1);
+        const futureEntries = toEntries(original);
+        if (!plan.keepOld && topLevel(futureEntries, "UID") < 0) {
+            setUid(futureEntries, plan.newUid);
+        } else if (plan.keepOld && topLevel(futureEntries, "UID") < 0) {
+            setUid(futureEntries, plan.oldUid);
+        }
+        applyTouchedChanges(futureEntries, plan.newFields, {
+            ...touch,
+            timing: true,
+            repeat: false,
+        });
+        if (plan.newFields.days) {
+            setProp(
+                futureEntries,
+                "RRULE",
+                [`RRULE:${buildRrule(plan.newFields)}`],
+                ["DTSTART", "DURATION", "DTEND"],
+            );
+        } else {
+            setProp(futureEntries, "RRULE", null);
+        }
+        setUid(futureEntries, plan.newUid);
+        setSegmentId(futureEntries, plan.segmentId);
+        const futureLines = futureEntries.flatMap((entry) => entry.lines);
+
+        if (!plan.keepOld) {
+            lines.splice(plan.block.start, plan.block.end - plan.block.start + 1, ...futureLines);
+            continue;
+        }
+
+        const oldEntries = toEntries(original);
+        if (topLevel(oldEntries, "UID") < 0) setUid(oldEntries, plan.oldUid);
+        setProp(
+            oldEntries,
+            "RRULE",
+            [`RRULE:${buildRrule(plan.oldFields)}`],
+            ["DTSTART", "DURATION", "DTEND"],
+        );
+        const oldLines = oldEntries.flatMap((entry) => entry.lines);
+        lines.splice(plan.block.start, plan.block.end - plan.block.start + 1, ...oldLines);
+        if (!appended.has(plan.newUid)) appended.set(plan.newUid, futureLines);
+    }
+
+    const overrides = findBlocks(lines).filter(({ event }) => {
+        const plan = mappedOverrides.get(event.id);
+        return Boolean(
+            event.recurrenceId &&
+            plan &&
+            event.recurrenceId.split("T")[0] >= selectedDate,
+        );
+    });
+    for (const block of [...overrides].reverse()) {
+        const plan = mappedOverrides.get(block.event.id);
+        if (!plan) continue;
+        if (!plan.newFields.days) {
+            lines.splice(block.start, block.end - block.start + 1);
+            continue;
+        }
+
+        const entries = toEntries(lines.slice(block.start, block.end + 1));
+        const recurrenceDate = block.event.recurrenceId?.split("T")[0];
+        const overrideFields = {
+            ...plan.newFields,
+            startDate: shiftDate(block.event.startDate, plan.dateShift),
+        };
+        setUid(entries, plan.newUid);
+        setSegmentId(entries, plan.segmentId);
+        applyTouchedChanges(entries, overrideFields, {
+            ...touch,
+            timing: true,
+            repeat: false,
+        });
+        if (recurrenceDate) {
+            setProp(
+                entries,
+                "RECURRENCE-ID",
+                plan.newFields.allDay
+                    ? [`RECURRENCE-ID;VALUE=DATE:${dateValue(shiftDate(recurrenceDate, plan.dateShift))}`]
+                    : [`RECURRENCE-ID:${dtValue(shiftDate(recurrenceDate, plan.dateShift), plan.newFields.startTime)}`],
+            );
+        }
+        const edited = entries.flatMap((entry) => entry.lines);
+        lines.splice(block.start, block.end - block.start + 1, ...edited);
+    }
+
+    if (appended.size > 0) {
+        const endIndex = lines.map((line) => line.trim().toUpperCase()).lastIndexOf("END:VCALENDAR");
+        if (endIndex < 0) return fail("invalid", "Not a valid file.");
+        lines.splice(endIndex, 0, ...[...appended.values()].flat());
+    }
+    return verify(lines.join(eolOf(text)), primaryPlan.newUid);
+}
+
 export function updateEvent(text: string, eventId: string, changes: EventChanges): EditResult {
     if (!changes || typeof changes !== "object") return fail("invalid", "Enter an event change before saving.");
+    if (changes.scope !== undefined && changes.scope !== "occurrence" && changes.scope !== "following") {
+        return fail("invalid", "Choose whether to edit only this occurrence or this and the following.");
+    }
 
     const lines = splitLines(text);
     const candidates = new Set([eventId.trim()]);
@@ -421,15 +863,24 @@ export function updateEvent(text: string, eventId: string, changes: EventChanges
     } catch {
         // A malformed encoded ID can still be an exact calendar ID.
     }
-    const existing = parseIcs(text).events.find((event) => candidates.has(event.id.trim()));
+    const parsedEvents = parseIcs(text).events;
+    const requested = parsedEvents.find((event) => candidates.has(event.id.trim()));
+    const existing = requested?.recurrenceId
+        ? parsedEvents.find((event) => event.id === requested.id && event.recurrence) ?? requested
+        : requested;
     if (!existing) return fail("not_found", "This event is no longer available. Refresh the calendar and try again.");
-    const blocks = findBlock(lines, existing.id);
-    if (!blocks) return fail("not_found", "This event is no longer available. Refresh the calendar and try again.");
+    const blocks = findBlocks(lines).filter(({ event }) =>
+        event.status?.toUpperCase() !== "CANCELLED" &&
+        !event.recurrenceId &&
+        eventDeduplicationKey(event) === eventDeduplicationKey(existing)
+    );
+    if (blocks.length === 0) return fail("not_found", "This event is no longer available. Refresh the calendar and try again.");
 
     const touch:Touch = {
         name: changes.name !== undefined,
+        color: changes.color !== undefined,
         location: changes.location !== undefined,
-        timing: [changes.startDate, changes.startTime, changes.endTime, changes.durationMinutes].some(
+        timing: [changes.startDate, changes.startTime, changes.endTime, changes.durationMinutes, changes.allDay].some(
             (v) => v !== undefined
         ),
         repeat: changes.days !== undefined || changes.until !== undefined,
@@ -452,6 +903,18 @@ export function updateEvent(text: string, eventId: string, changes: EventChanges
         name = v;
     }
 
+    let color = existing.color ?? "";
+    if (touch.color) {
+        if (changes.color === null) color = "";
+        else {
+            const v = textField(changes.color, "event color");
+            if (typeof v !== "string") return fail("invalid", v.error);
+            const option = getEventColor(v);
+            if (!option) return fail("invalid", "Choose a supported event color.");
+            color = option.name;
+        }
+    }
+
     let location = existing.location;
     if (touch.location) {
         if (changes.location === null) location = "";
@@ -460,6 +923,14 @@ export function updateEvent(text: string, eventId: string, changes: EventChanges
             if (typeof v !== "string") return fail("invalid", v.error);
             location = v;
         }
+    }
+
+    let allDay = existing.allDay;
+    if (changes.allDay !== undefined) {
+        if (typeof changes.allDay !== "boolean") {
+            return fail("invalid", "Choose whether the event lasts all day.");
+        }
+        allDay = changes.allDay;
     }
 
     let startDate = existing.startDate;
@@ -476,7 +947,15 @@ export function updateEvent(text: string, eventId: string, changes: EventChanges
         startTime = v;
     }
 
-    const dur = resolveDuration(startTime, changes.durationMinutes, changes.endTime, existing.durationMinutes);
+    if (changes.durationMinutes !== undefined && typeof changes.durationMinutes !== "number") {
+        return fail("invalid", "Enter a valid event duration.");
+    }
+    const dur = allDay
+        ? {
+            value: changes.durationMinutes ??
+                (existing.allDay ? existing.durationMinutes : 1440),
+        }
+        : resolveDuration(startTime, changes.durationMinutes, changes.endTime, existing.durationMinutes);
     if ("error" in dur) return fail("invalid", dur.error);
 
     let days: Weekday[] | null = rec ? existing.days : null;
@@ -503,9 +982,11 @@ export function updateEvent(text: string, eventId: string, changes: EventChanges
 
     const fields: Fields = {
         name,
+        color,
         location,
         startDate,
         startTime,
+        allDay,
         durationMinutes: dur.value,
         days,
         until,
@@ -516,20 +997,67 @@ export function updateEvent(text: string, eventId: string, changes: EventChanges
     const error = validate(fields, touch);
     if (error) return fail("invalid", error);
 
-    //Rewrite only property that is touched.
-    const entries = toEntries(lines.slice(blocks.start, blocks.end + 1));
-    if (touch.name) setProp(entries, "SUMMARY", fold(`SUMMARY:${escapeText(name)}`));
-    if (touch.location) {
-        setProp(entries, "LOCATION", location ? fold(`LOCATION:${escapeText(location)}`) : null);
-    }
-    if (touch.timing) rewriteTiming(entries, fields);
-    if (touch.repeat) {
-        setProp(entries, "RRULE", days ? [`RRULE:${buildRrule(fields)}`] : null, ["DTSTART", "DURATION", "DTEND"]);
+    if (changes.scope === "occurrence" || changes.scope === "following") {
+        if (!rec || !existing.supportedRecurrence) {
+            return fail("invalid", "Only weekly recurring events support occurrence-level editing.");
+        }
+        const occurrenceDate = typeof changes.occurrenceDate === "string"
+            ? changes.occurrenceDate.trim()
+            : "";
+        const [date, time, ...extra] = occurrenceDate.split("T");
+        if (extra.length > 0 || !isRealDate(date ?? "") || !isTime(time ?? "")) {
+            return fail("invalid", "Choose a valid occurrence to edit.");
+        }
+        const validOccurrences = getOccurrences(
+            { ...existing, excludedOccurrences: [] },
+            date,
+            date,
+        );
+        if (validOccurrences.length === 0) {
+            return fail("invalid", "This date is not an occurrence of the selected event.");
+        }
+        if (changes.scope === "occurrence") {
+            if (touch.repeat) {
+                return fail("invalid", "Recurrence settings cannot be changed for one occurrence.");
+            }
+            return updateOccurrence(text, lines, blocks, existing, occurrenceDate, fields, touch);
+        }
+        return updateFollowing(text, lines, blocks, occurrenceDate, fields, changes, touch);
     }
 
-    const edited = entries.flatMap((e) => e.lines);
-    const out = [...lines.slice(0, blocks.start), ...edited, ...lines.slice(blocks.end + 1)];
-    return verify(out.join(eolOf(text)), existing.id);
+    const seriesIds = new Set(blocks.map(({ event }) => event.id));
+    for (const block of [...blocks].reverse()) {
+        const entries = toEntries(lines.slice(block.start, block.end + 1));
+        applyTouchedChanges(entries, fields, touch);
+        const edited = entries.flatMap((e) => e.lines);
+        lines.splice(block.start, block.end - block.start + 1, ...edited);
+    }
+
+    const dateShift = daysBetweenDates(existing.startDate, fields.startDate);
+    const overrides = findBlocks(lines).filter(
+        ({ event }) => event.recurrenceId && seriesIds.has(event.id),
+    );
+    for (const block of [...overrides].reverse()) {
+        const entries = toEntries(lines.slice(block.start, block.end + 1));
+        const recurrenceDate = block.event.recurrenceId?.split("T")[0];
+        const overrideFields = {
+            ...fields,
+            startDate: shiftDate(block.event.startDate, dateShift),
+        };
+        applyTouchedChanges(entries, overrideFields, { ...touch, repeat: false });
+        if (touch.timing && recurrenceDate) {
+            setProp(
+                entries,
+                "RECURRENCE-ID",
+                fields.allDay
+                    ? [`RECURRENCE-ID;VALUE=DATE:${dateValue(shiftDate(recurrenceDate, dateShift))}`]
+                    : [`RECURRENCE-ID:${dtValue(shiftDate(recurrenceDate, dateShift), fields.startTime)}`],
+            );
+        }
+        const edited = entries.flatMap((entry) => entry.lines);
+        lines.splice(block.start, block.end - block.start + 1, ...edited);
+    }
+    return verify(lines.join(eolOf(text)), existing.id);
 }
 
 /* --------------------------- Delete event --------------------------- */
