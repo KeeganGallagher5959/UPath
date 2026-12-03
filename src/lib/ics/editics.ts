@@ -1069,3 +1069,46 @@ export function deleteEvent(text: string, eventId: string): EditResult {
     lines.splice(block.start, block.end - block.start + 1);
     return { ok: true, text: lines.join(eolOf(text)), id: eventId};
 }
+
+/* --------------------------- Calendar name --------------------------- */
+
+export function setCalendarName(text: string, name: string): string {
+    const eol = eolOf(text);
+    const lines = splitLines(text);
+    const newLines = fold(`X-WR-CALNAME:${escapeText(name)}`);
+    const out: string[] = [];
+    let depth = 0; // 1 = directly inside VCALENDAR
+    let inserted = false;
+    let skipping = false;
+
+    for (const line of lines) {
+        // folded continuation of the old name line: drop it too
+        if (skipping && /^[ \t]/.test(line)) continue;
+        skipping = false;
+
+        const prop = line.split(/[;:]/)[0].trim().toUpperCase();
+        if (prop === "BEGIN") {
+            depth++;
+            // first VEVENT/VTIMEZONE: calendar-level properties end here
+            if (depth === 2 && !inserted) {
+                out.push(...newLines);
+                inserted = true;
+            }
+        } else if (prop === "END") {
+            if (depth === 1 && !inserted) {
+                out.push(...newLines);
+                inserted = true;
+            }
+            depth--;
+        } else if (depth === 1 && prop === "X-WR-CALNAME") {
+            if (!inserted) {
+                out.push(...newLines);
+                inserted = true;
+            }
+            skipping = true;
+            continue; // remove the old line
+        }
+        out.push(line);
+    }
+    return out.join(eol);
+}
