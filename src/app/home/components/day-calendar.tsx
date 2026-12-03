@@ -11,6 +11,7 @@ import {
   List,
   Pencil,
   PersonStanding,
+  Plus,
   Trash2,
   TriangleAlert,
 } from "lucide-react"
@@ -274,6 +275,26 @@ function StopCount() {
   )
 }
 
+function AddEventButton({ onAdd, disabled }: {
+  onAdd: (date: Date) => void,
+  disabled?: boolean,
+}) {
+  const { date } = useEventCalendarNavigation()
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      className="gap-1.5"
+      disabled={disabled}
+      onClick={() => onAdd(date)}
+    >
+      <Plus className="size-4" />
+      Add event
+    </Button>
+  )
+}
+
 function InitializeToday() {
   const { goTo } = useEventCalendarNavigation()
 
@@ -301,6 +322,7 @@ export function DayCalendar({
   const [events, setEvents] = useState<CalendarEvent<ClassData>[]>([])
   const [mode, setMode] = useState<Mode>("list")
   const [editing, setEditing] = useState<EventCalendarOccurrence<ClassData> | null>(null)
+  const [creating, setCreating] = useState(false)
   const [form, setForm] = useState<EventForm | null>(null)
   const [editScope, setEditScope] = useState<"occurrence" | "following" | null>(null)
   const [scopePromptOpen, setScopePromptOpen] = useState(false)
@@ -354,6 +376,70 @@ export function DayCalendar({
       endTime: localTime(occurrence.end),
     })
     setError(null)
+  }
+
+  const openCreator = (date: Date) => {
+    setEditing(null)
+    setEditScope(null)
+    setScopePromptOpen(false)
+    setCreating(true)
+    setForm({
+      name: "",
+      color: EVENT_COLOR_OPTIONS[0].name,
+      location: "",
+      allDay: false,
+      startDate: localDate(date),
+      startTime: "09:00",
+      endTime: "10:00",
+    })
+    setError(null)
+  }
+  
+  const createEvent = async () => {
+    if (!scheduleId || !form) return
+    const norm = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim()
+    const duplicate = events.some(
+      (e) =>
+        norm(e.title) === norm(form.name) &&
+        Boolean(e.allDay) === form.allDay &&
+        localDate(e.start) === form.startDate &&
+        (form.allDay ||
+          (localTime(e.start) === form.startTime && localTime(e.end) === form.endTime)),
+    )
+    if (duplicate) {
+      setError("You already have an event with this name at this time.")
+      return
+    }
+    setSaving(true)
+    setError(null)
+    try {
+      const response = await fetch(
+        `/api/schedules/${encodeURIComponent(scheduleId)}/events`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name: form.name.trim(),
+            color: form.color, // remove this line if addEvent rejects unknown fields
+            location: form.location.trim() || undefined,
+            allDay: form.allDay,
+            startDate: form.startDate,
+            ...(form.allDay
+              ? {}
+              : { startTime: form.startTime, endTime: form.endTime }),
+          }),
+        },
+      )
+      const result = await response.json().catch(() => null)
+      if (!response.ok) throw new Error(result?.error || "Failed to add event.")
+      await loadEvents()
+      setCreating(false)
+      setForm(null)
+    } catch (createError) {
+      setError(createError instanceof Error ? createError.message : "Failed to add event.")
+    } finally {
+      setSaving(false)
+    }
   }
 
   const chooseEditScope = (scope: "occurrence" | "following") => {
@@ -505,6 +591,7 @@ export function DayCalendar({
           </div>
           <EventCalendarTitle className="ms-2" />
           <div className="grow" />
+          <AddEventButton onAdd={openCreator} disabled={!scheduleId} />
           <EventCalendarDatePicker />
         </div>
 
@@ -512,9 +599,10 @@ export function DayCalendar({
       </EventCalendar>
 
       <Dialog
-        open={editing !== null}
+        open={editing !== null || creating}
         onOpenChange={(open) => {
           if (!open && !saving) {
+            setCreating(false)
             setEditing(null)
             setForm(null)
             setEditScope(null)
@@ -537,7 +625,7 @@ export function DayCalendar({
             </Button>
           )}
           <DialogHeader className={cn(scopePromptOpen && "pl-10")}>
-            <DialogTitle>Edit event</DialogTitle>
+            <DialogTitle>{creating ? "Add event" : "Edit event"}</DialogTitle>
           </DialogHeader>
           {editing && scopePromptOpen && (
             <div className="flex flex-col gap-3">
@@ -645,7 +733,7 @@ export function DayCalendar({
               )}
               {error && <p className="text-sm text-destructive">{error}</p>}
               <div className="flex gap-2">
-                {editScope !== "occurrence" && (
+                {editScope !== "occurrence" && !creating && (
                   <Button
                     type="button"
                     variant="destructive"
@@ -660,10 +748,10 @@ export function DayCalendar({
                 <Button
                   type="button"
                   className="flex-1"
-                  onClick={() => void saveEvent()}
+                  onClick={() => void (creating ? createEvent() : saveEvent())}
                   disabled={saving || !form.name.trim()}
                 >
-                  {saving ? "Saving..." : "Save changes"}
+                  {saving ? "Saving..." : creating ? "Add event" : "Save changes"}
                 </Button>
               </div>
             </div>

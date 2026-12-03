@@ -27,6 +27,14 @@ export default function Home() {
     const [uploadOpen, setUploadOpen] = useState(false);
     const [isUploading, setIsUploading] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const [newOpen, setNewOpen] = useState(false);
+    const [newName, setNewName] = useState("");
+    const [isCreating, setIsCreating] = useState(false);
+    const [newError, setNewError] = useState<string | null>(null);
+    const [renameOpen, setRenameOpen] = useState(false);
+    const [renameValue, setRenameValue] = useState("");
+    const [isRenaming, setIsRenaming] = useState(false);
+    const [renameError, setRenameError] = useState<string | null>(null);
 
     useEffect(() => {
         const loadSchedules = async () => {
@@ -41,6 +49,67 @@ export default function Home() {
     const addCalendar = () => {
         setError(null);
         fileInputRef.current?.click();
+    };
+
+    const openNewCalendar = () => {
+        setNewName("");
+        setNewError(null);
+        setNewOpen(true)
+    }
+
+    const createEmptyCalendar = async () => {
+        const trimmed = newName.trim();
+        if (!trimmed || isCreating) return;
+        setIsCreating(true);
+        setNewError(null);
+        try {
+            const response = await fetch("api/schedules", {
+                method: "POST",
+                headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({name: trimmed}),
+            });
+            const result = await response.json().catch(() => null);
+            if (!response.ok) throw new Error(result?.error || "Couldn't create the calendar.");
+            const { id, name } = result.schedule;
+            setCalendars((prev) => [...prev, { id, name }]);
+            setActive(calendars.length);
+            setNewOpen(false);
+        } catch (e) {
+            setNewError(e instanceof Error ? e.message : "Couldn't create the calendar.");
+        } finally {
+            setIsCreating(false);
+        }
+    }
+
+    const openRename = () => {
+        const current = calendars[active];
+        if (!current) return;
+        setRenameValue(current.name);
+        setRenameError(null);
+        setRenameOpen(true);
+    };
+
+    const renameCalendar = async () => {
+        const current = calendars[active];
+        const trimmed = renameValue.trim();
+        if (!current || !trimmed || isRenaming) return;
+        setIsRenaming(true);
+        setRenameError(null);
+        try {
+            const response = await fetch(`/api/schedules/${current.id}`, {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ name: trimmed }),
+            });
+            const result = await response.json().catch(() => null);
+            if (!response.ok) throw new Error(result?.error || "Couldn't rename the calendar.");
+            setCalendars((prev) => prev.map((c) => (c.id === current.id ? { ...c, name: result.schedule.name } : c)));
+            setRenameOpen(false);
+        } catch (e) {
+            setRenameError(e instanceof Error ? e.message : "Couldn't rename the calendar.");
+        } finally {
+            setIsRenaming(false);
+        }
     };
 
     const handleFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -127,7 +196,9 @@ export default function Home() {
                     calendars={calendars}
                     active={active}
                     onChange={setActive}
-                    onAdd={addCalendar}
+                    onAdd={openNewCalendar}
+                    onUpload={addCalendar}
+                    onRename={openRename}
                     onDelete={deleteCalendar}
                 />
 
@@ -151,6 +222,45 @@ export default function Home() {
                     {error && <p className="text-sm text-destructive">{error}</p>}
                     <Button type="button" onClick={() => void uploadCalendar()} disabled={isUploading || !selectedFile} className="h-12 w-full rounded-xl">
                         {isUploading ? "Uploading..." : "Upload Calendar"}
+                    </Button>
+                </DialogContent>
+            </Dialog>
+
+            <Dialog open={newOpen} onOpenChange={setNewOpen}>
+                <DialogContent className="gap-5">
+                    <DialogHeader><DialogTitle className="text-xl font-bold">New Calendar</DialogTitle></DialogHeader>
+                    <Input
+                        autoFocus
+                        value={newName}
+                        maxLength={100}
+                        placeholder="e.g. Fall 2026"
+                        onChange={(event) => setNewName(event.target.value)}
+                        onKeyDown={(event) => { if (event.key === "Enter") void createEmptyCalendar(); }}
+                        aria-label="Calendar name"
+                        className="h-12 rounded-xl text-base"
+                    />
+                    {newError && <p className="text-sm text-destructive">{newError}</p>}
+                    <Button type="button" onClick={() => void createEmptyCalendar()} disabled={isCreating || !newName.trim()} className="h-12 w-full rounded-xl">
+                        {isCreating ? "Creating..." : "Create Calendar"}
+                    </Button>
+                </DialogContent>
+            </Dialog>
+
+            <Dialog open={renameOpen} onOpenChange={setRenameOpen}>
+                <DialogContent className="gap-5">
+                    <DialogHeader><DialogTitle className="text-xl font-bold">Rename Calendar</DialogTitle></DialogHeader>
+                    <Input
+                        autoFocus
+                        value={renameValue}
+                        maxLength={100}
+                        onChange={(event) => setRenameValue(event.target.value)}
+                        onKeyDown={(event) => { if (event.key === "Enter") void renameCalendar(); }}
+                        aria-label="Calendar name"
+                        className="h-12 rounded-xl text-base"
+                    />
+                    {renameError && <p className="text-sm text-destructive">{renameError}</p>}
+                    <Button type="button" onClick={() => void renameCalendar()} disabled={isRenaming || !renameValue.trim()} className="h-12 w-full rounded-xl">
+                        {isRenaming ? "Saving..." : "Save"}
                     </Button>
                 </DialogContent>
             </Dialog>

@@ -1,6 +1,6 @@
 "use client"
 
-import { CloudUpload, EllipsisVertical, Plus, Trash2 } from "lucide-react"
+import { CloudUpload, EllipsisVertical, Pencil, Plus, Trash2 } from "lucide-react"
 import { cn } from "cn"
 
 import { Button } from "@/components/ui/button"
@@ -17,6 +17,8 @@ export function CalendarTabs({
   active,
   onChange,
   onAdd,
+  onUpload,
+  onRename,
   onDelete,
   className,
 }: {
@@ -24,6 +26,8 @@ export function CalendarTabs({
   active: number
   onChange: (index: number) => void
   onAdd: () => void
+  onUpload: () => void
+  onRename: () => void
   onDelete: () => void
   className?: string
 }) {
@@ -71,9 +75,13 @@ export function CalendarTabs({
           <EllipsisVertical className="size-5" />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="min-w-44">
-          <DropdownMenuItem onClick={onAdd}>
+          <DropdownMenuItem onClick={onUpload}>
             <CloudUpload className="size-4" />
             Upload calendar
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={onRename} disabled={calendars.length === 0}>
+            <Pencil className="size-4" />
+            Rename calendar
           </DropdownMenuItem>
           <DropdownMenuItem
             variant="destructive"

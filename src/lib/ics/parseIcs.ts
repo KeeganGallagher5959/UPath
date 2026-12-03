@@ -636,6 +636,7 @@ export function eventDeduplicationKey(event: IcsEvent): string {
     name,
     event.allDay ? "all-day" : "timed",
     event.startTime,
+    event.endTime,
     occurrence,
   ].join("|");
 }
