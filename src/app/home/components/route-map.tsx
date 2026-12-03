@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useRef } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import maplibregl from "maplibre-gl"
 import "maplibre-gl/dist/maplibre-gl.css"
 import { cn } from "cn"
@@ -12,15 +12,13 @@ type Stop = {
   start?: boolean
 }
 
-// UMass Amherst campus stops (ILC, Isenberg, Worcester, Morrill, LGRT).
-// Worcester coords are approximate; the rest come from OSM/Nominatim.
-const STOPS: Stop[] = [
-  { label: "ILC", lng: -72.5259025, lat: 42.3910382, start: true },
-  { label: "Isenberg", lng: -72.5248569, lat: 42.3868154 },
-  { label: "Worcester\nDining Commons", lng: -72.52377, lat: 42.39266 },
-  { label: "Morrill Science Center", lng: -72.525248, lat: 42.391554 },
-  { label: "LGRT", lng: -72.5276631, lat: 42.3939219 },
-]
+type IcsEventLite = {
+  name: string
+  location: string
+  startTime: string
+}
+
+const CAMPUS = { lng: -72.5255, lat: 42.3909 }
 
 const STYLE_URL = "https://tiles.openfreemap.org/styles/liberty"
 
@@ -28,6 +26,88 @@ const STYLE_URL = "https://tiles.openfreemap.org/styles/liberty"
 // "driving" for every profile; routed-foot selects the pedestrian graph.
 const ROUTING_BASE =
   "https://routing.openstreetmap.de/routed-foot/route/v1/driving"
+
+// Known UMass Amherst campus buildings. Worcester coords are approximate;
+// the rest come from OSM/Nominatim.
+const BUILDINGS: { keys: string[]; label: string; lng: number; lat: number }[] = [
+  { keys: ["ilc", "integrated learning center"], label: "ILC", lng: -72.5259025, lat: 42.3910382 },
+  { keys: ["isenberg", "isom"], label: "Isenberg", lng: -72.5248569, lat: 42.3868154 },
+  { keys: ["worcester", "dining commons"], label: "Worcester Dining Commons", lng: -72.52377, lat: 42.39266 },
+  { keys: ["morrill"], label: "Morrill Science Center", lng: -72.525248, lat: 42.391554 },
+  { keys: ["lgrt", "life science laboratory", "life sciences laboratory"], label: "LGRT", lng: -72.5276631, lat: 42.3939219 },
+]
+
+const START: Stop = { label: "ILC", lng: -72.5259025, lat: 42.3910382, start: true }
+
+const normalizeName = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
+
+function lookupBuilding(location: string) {
+  const has = normalizeName(location)
+  if (!has) return null
+  return BUILDINGS.find((b) => b.keys.some((key) => has.includes(key))) ?? null
+}
+
+// Nominatim results cached for the session; campus-biased and bounded.
+const geocodeCache = new Map<string, { lng: number; lat: number } | null>()
+
+async function geocode(location: string): Promise<{ lng: number; lat: number } | null> {
+  const key = normalizeName(location)
+  if (geocodeCache.has(key)) return geocodeCache.get(key) ?? null
+
+  const url = new URL("https://nominatim.openstreetmap.org/search")
+  url.searchParams.set("q", location)
+  url.searchParams.set("format", "jsonv2")
+  url.searchParams.set("limit", "1")
+  // Campus bounding box: west,south,east,north.
+  url.searchParams.set("viewbox", "-72.545,42.380,-72.510,42.400")
+  url.searchParams.set("bounded", "1")
+
+  try {
+    const res = await fetch(url, { headers: { Accept: "application/json" } })
+    if (!res.ok) throw new Error(`Geocode failed: ${res.status}`)
+    const hit = (await res.json())?.[0]
+    const result = hit ? { lng: Number(hit.lon), lat: Number(hit.lat) } : null
+    geocodeCache.set(key, result)
+    return result
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Turn the day's located events into an ordered stop list: start at the ILC,
+ * then each class sorted by start time. Locations are matched against known
+ * campus buildings first, then geocoded via Nominatim.
+ */
+async function eventsToStops(events: IcsEventLite[], signal: AbortSignal): Promise<Stop[]> {
+  const located = events
+    .filter((event) => event.location?.trim())
+    .sort((a, b) => (a.startTime ?? "").localeCompare(b.startTime ?? ""))
+
+  const stops: Stop[] = [START]
+  for (const event of located) {
+    if (signal.aborted) break
+    const coords = lookupBuilding(event.location) ?? (await geocode(event.location))
+    if (!coords) continue
+    const prev = stops[stops.length - 1]
+    if (Math.abs(prev.lng - coords.lng) < 1e-6 && Math.abs(prev.lat - coords.lat) < 1e-6) continue
+    stops.push({
+      label: lookupBuilding(event.location)?.label ?? event.location.trim(),
+      lng: coords.lng,
+      lat: coords.lat,
+    })
+  }
+  return stops
+}
+
+function todayLocal() {
+  const now = new Date()
+  return [
+    now.getFullYear(),
+    String(now.getMonth() + 1).padStart(2, "0"),
+    String(now.getDate()).padStart(2, "0"),
+  ].join("-")
+}
 
 /**
  * Road-following walking route through the stops, in order. OSRM returns the
@@ -55,24 +135,59 @@ async function fetchWalkingRoute(stops: Stop[]): Promise<[number, number][]> {
 }
 
 /**
- * Campus map with the day's route traced along actual roads/paths between
- * stops. Uses MapLibre + OpenFreeMap tiles for the basemap and keyless OSRM
- * for the walking directions.
+ * Campus map showing today's route. Stops come from the active calendar's
+ * events (same `/api/schedules/:id/events` fetch the day view uses); the
+ * walking route between them is drawn from keyless OSRM.
  */
-export function RouteMap({ className }: { className?: string }) {
+export function RouteMap({
+  scheduleId,
+  className,
+}: {
+  scheduleId?: string
+  className?: string
+}) {
   const container = useRef<HTMLDivElement>(null)
+  const mapRef = useRef<maplibregl.Map | null>(null)
+  const markersRef = useRef<maplibregl.Marker[]>([])
+  const [loaded, setLoaded] = useState<{ scheduleId?: string; stops: Stop[] }>({ stops: [] })
+  const [styleReady, setStyleReady] = useState(false)
+  // Ignore stops cached for a different calendar (e.g. after switching tabs).
+  const stops = useMemo(
+    () => (loaded.scheduleId === scheduleId ? loaded.stops : []),
+    [loaded, scheduleId]
+  )
+
+  useEffect(() => {
+    if (!scheduleId) return
+
+    const controller = new AbortController()
+    const url = `/api/schedules/${encodeURIComponent(scheduleId)}/events?date=${todayLocal()}`
+    void fetch(url, { signal: controller.signal })
+      .then(async (response) => {
+        if (!response.ok) throw new Error(`Failed to load calendar: ${response.status}`)
+        const result = await response.json()
+        return eventsToStops(result.events ?? [], controller.signal)
+      })
+      .then((next) => {
+        if (!controller.signal.aborted) setLoaded({ scheduleId, stops: next })
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setLoaded({ scheduleId, stops: [] })
+      })
+
+    return () => controller.abort()
+  }, [scheduleId])
 
   useEffect(() => {
     const node = container.current
-    if (!node) return
+    if (!node || mapRef.current) return
 
-    let cancelled = false
     let map: maplibregl.Map
     try {
       map = new maplibregl.Map({
         container: node,
         style: STYLE_URL,
-        center: [-72.5255, 42.3909],
+        center: [CAMPUS.lng, CAMPUS.lat],
         zoom: 16,
         cooperativeGestures: true,
         attributionControl: { compact: true },
@@ -81,6 +196,7 @@ export function RouteMap({ className }: { className?: string }) {
       // No WebGL (e.g. headless GPU-less browser) — keep the muted placeholder.
       return
     }
+    mapRef.current = map
 
     map.on("styleimagemissing", ({ id }) => {
       if (!map.hasImage(id)) {
@@ -119,58 +235,84 @@ export function RouteMap({ className }: { className?: string }) {
         paint: { "line-color": "#3b82f6", "line-width": 5 },
       })
 
-      for (const stop of STOPS) {
-        // Keep the label inside the map: stops east of center label leftward.
-        const anchor = stop.lng > -72.5255 ? "right" : "left"
-
-        const el = document.createElement("div")
-        el.className = `flex items-center gap-1.5 ${anchor === "right" ? "flex-row-reverse" : ""}`
-
-        const dot = document.createElement("span")
-        dot.className = cn(
-          "block shrink-0 rounded-full border-2 bg-card shadow",
-          stop.start ? "size-4 border-primary" : "size-3 border-foreground/70"
-        )
-        el.appendChild(dot)
-
-        const text = document.createElement("span")
-        text.className =
-          "whitespace-nowrap rounded-md bg-card/90 px-1.5 py-0.5 text-xs font-semibold text-foreground shadow backdrop-blur"
-        text.textContent = stop.label.replace(/\n/g, " ")
-        el.appendChild(text)
-
-        new maplibregl.Marker({ element: el, anchor })
-          .setLngLat([stop.lng, stop.lat])
-          .addTo(map)
-      }
-
-      const bounds = new maplibregl.LngLatBounds()
-      for (const stop of STOPS) bounds.extend([stop.lng, stop.lat])
-      map.fitBounds(bounds, { padding: 64, duration: 0 })
-
-      // Draw nothing until the real walking route arrives — the source stays
-      // empty on failure instead of falling back to straight lines.
-      fetchWalkingRoute(STOPS)
-        .then((coordinates) => {
-          if (cancelled) return
-          const source = map.getSource("route") as maplibregl.GeoJSONSource | undefined
-          source?.setData({
-            type: "Feature",
-            properties: {},
-            geometry: { type: "LineString", coordinates },
-          })
-        })
-        .catch(() => {
-          // Keep the map readable; the route line simply stays hidden.
-        })
+      setStyleReady(true)
     })
 
     return () => {
-      cancelled = true
       resize.disconnect()
+      setStyleReady(false)
+      mapRef.current = null
       map.remove()
     }
   }, [])
+
+  // Redraw markers + route whenever the stop list changes.
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !styleReady) return
+
+    const source = map.getSource("route") as maplibregl.GeoJSONSource | undefined
+
+    for (const marker of markersRef.current) marker.remove()
+    markersRef.current = []
+
+    for (const stop of stops) {
+      // Keep the label inside the map: stops east of center label leftward.
+      const anchor = stop.lng > CAMPUS.lng ? "right" : "left"
+
+      const el = document.createElement("div")
+      el.className = `flex items-center gap-1.5 ${anchor === "right" ? "flex-row-reverse" : ""}`
+
+      const dot = document.createElement("span")
+      dot.className = cn(
+        "block shrink-0 rounded-full border-2 bg-card shadow",
+        stop.start ? "size-4 border-primary" : "size-3 border-foreground/70"
+      )
+      el.appendChild(dot)
+
+      const text = document.createElement("span")
+      text.className =
+        "whitespace-nowrap rounded-md bg-card/90 px-1.5 py-0.5 text-xs font-semibold text-foreground shadow backdrop-blur"
+      text.textContent = stop.label.replace(/\n/g, " ")
+      el.appendChild(text)
+
+      const marker = new maplibregl.Marker({ element: el, anchor })
+        .setLngLat([stop.lng, stop.lat])
+        .addTo(map)
+      markersRef.current.push(marker)
+    }
+
+    if (stops.length < 2) {
+      source?.setData({ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: [] } })
+      const only = stops[0]
+      map.easeTo({ center: only ? [only.lng, only.lat] : [CAMPUS.lng, CAMPUS.lat], zoom: 16, duration: 500 })
+      return
+    }
+
+    const bounds = new maplibregl.LngLatBounds()
+    for (const stop of stops) bounds.extend([stop.lng, stop.lat])
+    map.fitBounds(bounds, { padding: 64, duration: 500 })
+
+    let cancelled = false
+    // Draw nothing until the real walking route arrives — the source stays
+    // empty on failure instead of falling back to straight lines.
+    fetchWalkingRoute(stops)
+      .then((coordinates) => {
+        if (cancelled) return
+        source?.setData({
+          type: "Feature",
+          properties: {},
+          geometry: { type: "LineString", coordinates },
+        })
+      })
+      .catch(() => {
+        // Keep the map readable; the route line simply stays hidden.
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [stops, styleReady])
 
   return (
     <div
@@ -180,7 +322,7 @@ export function RouteMap({ className }: { className?: string }) {
         className
       )}
       role="img"
-      aria-label="Campus map showing today's route between stops"
+      aria-label="Campus map showing today's route between calendar stops"
     />
   )
 }
