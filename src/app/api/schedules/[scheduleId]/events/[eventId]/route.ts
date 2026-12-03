@@ -45,8 +45,9 @@ export async function GET(_request: Request, { params }: Ctx) {
  
 /**
  * PUT /api/schedules/:scheduleId/events/:eventId -> changes only the fields you send.
- * Body: any of { name, startDate, startTime, location, endTime, durationMinutes, days, until }
+ * Body: any of { name, color, startDate, startTime, allDay, location, endTime, durationMinutes, days, until }
  *       location: null removes it, days: null makes the event one-time, until: null removes the end date.
+ *       scope: "occurrence" edits one recurrence; "following" splits the series at occurrenceDate.
  * Returns { event }.
  */
 export async function PUT(request: Request, { params }: Ctx) {

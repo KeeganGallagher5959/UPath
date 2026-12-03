@@ -52,7 +52,7 @@ export async function GET(request: Request, { params }: Ctx) {
  
 /**
  * POST /api/schedules/:scheduleId/events -> adds an event to the .ics file.
- * Body: { name, startDate, startTime, location?, endTime? | durationMinutes?, days?, until? }
+ * Body: { name, startDate, startTime?, allDay?, location?, endTime? | durationMinutes?, days?, until? }
  * Omit `days` for a one-time event. Returns { event } with its new UID as `id`.
  */
 export async function POST(request: Request, { params }: Ctx) {
