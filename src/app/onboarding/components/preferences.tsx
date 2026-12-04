@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import { Accessibility, PersonStanding } from "lucide-react"
+import { useTheme } from "next-themes"
 import { cn } from "cn"
 
 import { BrandLockup } from "@/components/brand"
@@ -31,6 +32,7 @@ const PREFERENCES: {
 
 /** Step 2 of onboarding — transport mode, theme, and accessibility prefs. */
 export function Preferences({ onContinue }: { onContinue: () => void }) {
+  const { setTheme: applyTheme } = useTheme()
   const [transport, setTransport] = React.useState<TransportMode>("foot")
   const [theme, setTheme] = React.useState<(typeof THEMES)[number]["value"]>("system")
   const [prefs, setPrefs] = React.useState<Record<PreferenceKey, boolean>>({
@@ -104,7 +106,10 @@ export function Preferences({ onContinue }: { onContinue: () => void }) {
                 type="button"
                 aria-label={label}
                 aria-pressed={selected}
-                onClick={() => setTheme(value)}
+                onClick={() => {
+                  setTheme(value)
+                  applyTheme(value) // switch the app now, not only after Settings
+                }}
                 style={{ background: swatch }}
                 className={cn(
                   "size-14 rounded-xl border border-border shadow-xs transition-all outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
