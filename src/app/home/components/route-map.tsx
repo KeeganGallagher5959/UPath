@@ -4,7 +4,11 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import maplibregl from "maplibre-gl"
 import "maplibre-gl/dist/maplibre-gl.css"
 import { cn } from "cn"
+import { TRANSPORT, type TransportMode } from "@/lib"
+import { fetchRoute } from "@/lib/routing"
 
+
+const MAP_MODES = TRANSPORT.filter((t) => t.value !== "bus")
 type Stop = {
   label: string
   lng: number
@@ -24,8 +28,7 @@ const STYLE_URL = "https://tiles.openfreemap.org/styles/liberty"
 
 // Keyless OSRM instance (OpenStreetMap Germany). The path still says
 // "driving" for every profile; routed-foot selects the pedestrian graph.
-const ROUTING_BASE =
-  "https://routing.openstreetmap.de/routed-foot/route/v1/driving"
+
 
 // Known UMass Amherst campus buildings. Worcester coords are approximate;
 // the rest come from OSM/Nominatim.
@@ -113,26 +116,6 @@ function todayLocal() {
  * Road-following walking route through the stops, in order. OSRM returns the
  * full geometry per leg; legs share endpoints, so drop each joint duplicate.
  */
-async function fetchWalkingRoute(stops: Stop[]): Promise<[number, number][]> {
-  const legs = await Promise.all(
-    stops.slice(1).map(async (_, i) => {
-      const a = stops[i]
-      const b = stops[i + 1]
-      const url = `${ROUTING_BASE}/${a.lng},${a.lat};${b.lng},${b.lat}?overview=full&geometries=geojson`
-      const res = await fetch(url)
-      if (!res.ok) throw new Error(`Routing failed: ${res.status}`)
-      const data = await res.json()
-      const line = data?.routes?.[0]?.geometry?.coordinates
-      if (!Array.isArray(line) || line.length < 2) throw new Error("No route returned")
-      return line as [number, number][]
-    })
-  )
-
-  return legs.reduce<[number, number][]>(
-    (acc, leg) => acc.concat(acc.length ? leg.slice(1) : leg),
-    []
-  )
-}
 
 /**
  * Campus map showing today's route. Stops come from the active calendar's
@@ -141,11 +124,16 @@ async function fetchWalkingRoute(stops: Stop[]): Promise<[number, number][]> {
  */
 export function RouteMap({
   scheduleId,
+  mode,
+  onModeChange,
   className,
 }: {
   scheduleId?: string
+  mode: TransportMode
+  onModeChange: (mode: TransportMode) => void
   className?: string
 }) {
+  const [minutes, setMinutes] = useState<{ key: string; value: number } | null>(null)
   const container = useRef<HTMLDivElement>(null)
   const mapRef = useRef<maplibregl.Map | null>(null)
   const markersRef = useRef<maplibregl.Marker[]>([])
@@ -294,16 +282,14 @@ export function RouteMap({
     map.fitBounds(bounds, { padding: 64, duration: 500 })
 
     let cancelled = false
-    // Draw nothing until the real walking route arrives — the source stays
-    // empty on failure instead of falling back to straight lines.
-    fetchWalkingRoute(stops)
-      .then((coordinates) => {
+    const key = `${mode}:${stops.map((s) => `${s.lng},${s.lat}`).join(";")}`
+    // Clear the old mode's line, then draw nothing until the real route arrives.
+    source?.setData({ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: [] } })
+    fetchRoute(stops, mode)
+      .then(({ coordinates, duration_s }) => {
         if (cancelled) return
-        source?.setData({
-          type: "Feature",
-          properties: {},
-          geometry: { type: "LineString", coordinates },
-        })
+        source?.setData({ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates } })
+        setMinutes({ key, value: Math.max(1, Math.round(duration_s / 60)) })
       })
       .catch(() => {
         // Keep the map readable; the route line simply stays hidden.
@@ -312,17 +298,47 @@ export function RouteMap({
     return () => {
       cancelled = true
     }
-  }, [stops, styleReady])
+  }, [stops, styleReady, mode])
+
+
+  const routeKey = `${mode}:${stops.map((s) => `${s.lng},${s.lat}`).join(";")}`
+  const total = minutes?.key === routeKey ? minutes.value : null
 
   return (
-    <div
-      ref={container}
-      className={cn(
-        "relative min-h-80 overflow-hidden rounded-2xl border border-border bg-muted",
-        className
-      )}
-      role="img"
-      aria-label="Campus map showing today's route between calendar stops"
-    />
+    <div className={cn("relative min-h-80 overflow-hidden rounded-2xl border border-border bg-muted", className)}>
+      <div
+        ref={container}
+        className="absolute inset-0"
+        role="img"
+        aria-label="Campus map showing today's route between calendar stops"
+      />
+      <div
+        className="absolute left-3 top-3 z-10 flex gap-1 rounded-xl bg-card/90 p-1 shadow backdrop-blur"
+        role="radiogroup"
+        aria-label="Travel mode"
+      >
+        {MAP_MODES.map(({ value, label, icon: Icon }) => {
+          const selected = value === mode
+          return (
+            <button
+              key={value}
+              type="button"
+              role="radio"
+              aria-checked={selected}
+              aria-label={label}
+              title={label}
+              onClick={() => onModeChange(value)}
+              className={cn(
+                "flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold transition-colors",
+                selected ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"
+              )}
+            >
+              <Icon className="size-4" />
+              {selected && total !== null && <span>{total} min</span>}
+            </button>
+          )
+        })}
+      </div>
+    </div>
   )
 }

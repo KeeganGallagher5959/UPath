@@ -8,6 +8,8 @@ import { BrandLockup } from "@/components/brand"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
+import type { TransportMode } from "@/lib"
+import { startMode } from "@/lib/routing"
 import { CalendarTabs, RouteMap } from "./components"
 
 const DayCalendar = dynamic(
@@ -36,6 +38,8 @@ export default function Home() {
     const [isRenaming, setIsRenaming] = useState(false);
     const [renameError, setRenameError] = useState<string | null>(null);
 
+    const [mode, setMode] = useState<TransportMode>("foot");
+
     useEffect(() => {
         const loadSchedules = async () => {
             const response = await fetch("/api/schedules");
@@ -44,6 +48,15 @@ export default function Home() {
             setCalendars(result.schedules ?? []);
         };
         void loadSchedules();
+    }, []);
+
+    useEffect(() => {
+        const loadMode = async () => {
+            const response = await fetch("/api/profiles");
+            if (!response.ok) return;
+            setMode(startMode((await response.json()).profile?.mode));
+        };
+        void loadMode();
     }, []);
 
     const addCalendar = () => {
@@ -65,8 +78,8 @@ export default function Home() {
         try {
             const response = await fetch("api/schedules", {
                 method: "POST",
-                headers: {"Content-Type": "application/json"},
-                body: JSON.stringify({name: trimmed}),
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ name: trimmed }),
             });
             const result = await response.json().catch(() => null);
             if (!response.ok) throw new Error(result?.error || "Couldn't create the calendar.");
@@ -184,9 +197,9 @@ export default function Home() {
                     variant='outline'
                     onClick={addCalendar}
                     className='h-10 gap-2 rounded-xl px-3 text-sm font-semibold text-primary sm:px-4'>
-                        <CloudUpload className='size-4' />
-                        <span className='hidden sm:inline'>Upload calendar</span>
-                        <span className='sr-only sm:hidden'>Upload calendar</span>
+                    <CloudUpload className='size-4' />
+                    <span className='hidden sm:inline'>Upload calendar</span>
+                    <span className='sr-only sm:hidden'>Upload calendar</span>
                 </Button>
                 <input ref={fileInputRef} type="file" accept=".ics,text/calendar" onChange={handleFileChange} className="hidden" aria-label="Choose an ICS calendar file" />
             </header>
@@ -205,6 +218,8 @@ export default function Home() {
                 <div className='grid flex-1 gap-4 lg:grid-cols-2'>
                     <RouteMap
                         scheduleId={calendars[active]?.id}
+                        mode={mode}
+                        onModeChange={setMode}
                         className='aspect-[4/3] w-full lg:aspect-auto lg:h-full lg:min-h-[32rem]'
                     />
                     <DayCalendar
@@ -271,16 +286,16 @@ export default function Home() {
                     nativeButton={false}
                     className='gap-2 text-base font-semibold text-muted-foreground hover:text-foreground'
                     render={<Link href='/settings' />}>
-                        <Settings className='size-5' />
-                        Settings
+                    <Settings className='size-5' />
+                    Settings
                 </Button>
                 <Button
                     variant='ghost'
                     nativeButton={false}
                     className='gap-2 text-base font-semibold text-muted-foreground hover:text-foreground'
                     render={<Link href='/auth/login' />}>
-                        <LogOut className='size-5' />
-                        Sign out
+                    <LogOut className='size-5' />
+                    Sign out
                 </Button>
             </footer>
         </div>
