@@ -16,6 +16,15 @@ export async function GET(request: Request) {
   if (!from || !to) return NextResponse.json({ error: 'from and to required' }, { status: 400 });
 
   const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return NextResponse.json({ error: 'Not signed in' }, { status: 401 });
+
+  // The profile's access toggle makes walking routes step-free.
+  const { data: profile } = await supabase
+    .from('profiles')
+    .select('access')
+    .eq('id', user.id)
+    .maybeSingle();
 
   // RLS only returns the user's own locations, so this doubles as an ownership check.
   const { data: locs, error: locError } = await supabase
@@ -39,7 +48,7 @@ export async function GET(request: Request) {
   // The line isn't cached, so always ask ORS; the cache just skips the DB write.
   let result;
   try {
-    result = await route(origin, dest, mode);
+    result = await route(origin, dest, mode, profile?.access === true);
   } catch (e) {
     return NextResponse.json({ error: (e as Error).message }, { status: 502 });
   }

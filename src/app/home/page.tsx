@@ -36,6 +36,7 @@ export default function Home() {
     const [isRenaming, setIsRenaming] = useState(false);
     const [renameError, setRenameError] = useState<string | null>(null);
     const [calendarDate, setCalendarDate] = useState<Date | null>(null);
+    const [mapRevision, setMapRevision] = useState(0);
 
     useEffect(() => {
         const loadSchedules = async () => {
@@ -207,12 +208,14 @@ export default function Home() {
                     <RouteMap
                         scheduleId={calendars[active]?.id}
                         date={calendarDate}
+                        revision={mapRevision}
                         className='aspect-[4/3] w-full lg:aspect-auto lg:h-full lg:min-h-[32rem]'
                     />
                     <DayCalendar
                         scheduleId={calendars[active]?.id}
                         calendarName={activeName}
                         onDateChange={setCalendarDate}
+                        onEventsChanged={() => setMapRevision((revision) => revision + 1)}
                         className="lg:self-start"
                     />
                 </div>

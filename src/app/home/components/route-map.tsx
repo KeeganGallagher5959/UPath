@@ -134,11 +134,14 @@ function localDay(date: Date) {
   ].join("-")
 }
 
+type RouteLeg = { minutes: number }
+
 /**
  * Road-following walking route through the stops, in order. OSRM returns the
- * full geometry per leg; legs share endpoints, so drop each joint duplicate.
+ * full geometry and duration per leg; legs share endpoints, so drop each joint
+ * duplicate.
  */
-async function fetchWalkingRoute(stops: Stop[]): Promise<[number, number][]> {
+async function fetchWalkingRoute(stops: Stop[]): Promise<{ line: [number, number][]; legs: RouteLeg[] }> {
   const legs = await Promise.all(
     stops.slice(1).map(async (_, i) => {
       const a = stops[i]
@@ -149,14 +152,21 @@ async function fetchWalkingRoute(stops: Stop[]): Promise<[number, number][]> {
       const data = await res.json()
       const line = data?.routes?.[0]?.geometry?.coordinates
       if (!Array.isArray(line) || line.length < 2) throw new Error("No route returned")
-      return line as [number, number][]
+      const seconds = data?.routes?.[0]?.legs?.[0]?.duration ?? 0
+      return {
+        line: line as [number, number][],
+        minutes: Math.max(1, Math.round(seconds / 60)),
+      }
     })
   )
 
-  return legs.reduce<[number, number][]>(
-    (acc, leg) => acc.concat(acc.length ? leg.slice(1) : leg),
-    []
-  )
+  return {
+    line: legs.reduce<[number, number][]>(
+      (acc, leg) => acc.concat(acc.length ? leg.line.slice(1) : leg.line),
+      []
+    ),
+    legs: legs.map(({ minutes }) => ({ minutes })),
+  }
 }
 
 /**
@@ -167,15 +177,19 @@ async function fetchWalkingRoute(stops: Stop[]): Promise<[number, number][]> {
 export function RouteMap({
   scheduleId,
   date,
+  revision = 0,
   className,
 }: {
   scheduleId?: string
   date?: Date | null
+  /** Bump to refetch after the calendar's events change. */
+  revision?: number
   className?: string
 }) {
   const container = useRef<HTMLDivElement>(null)
   const mapRef = useRef<maplibregl.Map | null>(null)
   const markersRef = useRef<maplibregl.Marker[]>([])
+  const legMarkersRef = useRef<maplibregl.Marker[]>([])
   const day = date ? localDay(date) : null
   const [loaded, setLoaded] = useState<{ scheduleId?: string; day?: string | null; stops: Stop[] }>({ stops: [] })
   const [styleReady, setStyleReady] = useState(false)
@@ -204,7 +218,7 @@ export function RouteMap({
       })
 
     return () => controller.abort()
-  }, [scheduleId, day])
+  }, [scheduleId, day, revision])
 
   useEffect(() => {
     const node = container.current
@@ -283,6 +297,8 @@ export function RouteMap({
 
     for (const marker of markersRef.current) marker.remove()
     markersRef.current = []
+    for (const marker of legMarkersRef.current) marker.remove()
+    legMarkersRef.current = []
 
     for (const stop of stops) {
       // Keep the label inside the map: stops east of center label leftward.
@@ -325,12 +341,28 @@ export function RouteMap({
     // Draw nothing until the real walking route arrives — the source stays
     // empty on failure instead of falling back to straight lines.
     fetchWalkingRoute(stops)
-      .then((coordinates) => {
+      .then(({ line, legs }) => {
         if (cancelled) return
         source?.setData({
           type: "Feature",
           properties: {},
-          geometry: { type: "LineString", coordinates },
+          geometry: { type: "LineString", coordinates: line },
+        })
+
+        // Walking time for each leg, labelled at the leg's midpoint.
+        legs.forEach((leg, i) => {
+          const a = stops[i]
+          const b = stops[i + 1]
+          if (leg.minutes <= 0) return
+
+          const el = document.createElement("div")
+          el.className =
+            "whitespace-nowrap rounded-full bg-card/95 px-2 py-0.5 text-[11px] font-semibold text-foreground shadow backdrop-blur"
+          el.textContent = `${leg.minutes} min`
+          const marker = new maplibregl.Marker({ element: el, anchor: "center" })
+            .setLngLat([(a.lng + b.lng) / 2, (a.lat + b.lat) / 2])
+            .addTo(map)
+          legMarkersRef.current.push(marker)
         })
       })
       .catch(() => {

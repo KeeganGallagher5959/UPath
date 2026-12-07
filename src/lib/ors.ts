@@ -66,13 +66,18 @@ export type Route = {
   coordinates: [number, number][];
 };
 
-/** Route between two points. Returns time, distance, and the line to draw. */
+/**
+ * Route between two points. Returns time, distance, and the line to draw.
+ * With `accessible`, walking routes use ORS's wheelchair profile.
+ */
 export async function route(
   from: { lat: number; long: number },
   to: { lat: number; long: number },
-  mode: string
+  mode: string,
+  accessible = false
 ): Promise<Route> {
-  const profile = PROFILE[mode] ?? PROFILE.foot;
+  const isWalking = mode === "foot" || mode === "bus";
+  const profile = accessible && isWalking ? "wheelchair" : (PROFILE[mode] ?? PROFILE.foot);
   const res = await fetch(`${DIRECTIONS_URL}/${profile}/geojson`, {
     method: "POST",
     headers: { Authorization: apiKey(), "Content-Type": "application/json" },
