@@ -35,6 +35,7 @@ export default function Home() {
     const [renameValue, setRenameValue] = useState("");
     const [isRenaming, setIsRenaming] = useState(false);
     const [renameError, setRenameError] = useState<string | null>(null);
+    const [calendarDate, setCalendarDate] = useState<Date | null>(null);
 
     useEffect(() => {
         const loadSchedules = async () => {
@@ -205,11 +206,13 @@ export default function Home() {
                 <div className='grid flex-1 gap-4 lg:grid-cols-2'>
                     <RouteMap
                         scheduleId={calendars[active]?.id}
+                        date={calendarDate}
                         className='aspect-[4/3] w-full lg:aspect-auto lg:h-full lg:min-h-[32rem]'
                     />
                     <DayCalendar
                         scheduleId={calendars[active]?.id}
                         calendarName={activeName}
+                        onDateChange={setCalendarDate}
                         className="lg:self-start"
                     />
                 </div>

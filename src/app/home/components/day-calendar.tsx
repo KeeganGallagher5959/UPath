@@ -313,10 +313,12 @@ const MODES: { value: Mode; label: string; icon: React.ElementType }[] = [
 export function DayCalendar({
   scheduleId,
   calendarName,
+  onDateChange,
   className,
 }: {
   scheduleId?: string
   calendarName: string
+  onDateChange?: (date: Date) => void
   className?: string
 }) {
   const [events, setEvents] = useState<CalendarEvent<ClassData>[]>([])
@@ -542,6 +544,7 @@ export function DayCalendar({
         dayEndHour={18}
         interactions={{ drag: false, resize: false, selectSlot: false }}
         renderEvent={renderChip}
+        onDateChange={onDateChange}
         className={cn("w-full", mode === "calendar" && "h-[32rem]")}
       >
         <InitializeToday />

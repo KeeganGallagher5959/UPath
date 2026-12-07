@@ -30,11 +30,22 @@ const ROUTING_BASE =
 // Known UMass Amherst campus buildings. Worcester coords are approximate;
 // the rest come from OSM/Nominatim.
 const BUILDINGS: { keys: string[]; label: string; lng: number; lat: number }[] = [
-  { keys: ["ilc", "integrated learning center"], label: "ILC", lng: -72.5259025, lat: 42.3910382 },
+  { keys: ["ilc", "integrated learning center", "integrative learning center"], label: "ILC", lng: -72.5259025, lat: 42.3910382 },
   { keys: ["isenberg", "isom"], label: "Isenberg", lng: -72.5248569, lat: 42.3868154 },
-  { keys: ["worcester", "dining commons"], label: "Worcester Dining Commons", lng: -72.52377, lat: 42.39266 },
+  { keys: ["worcester"], label: "Worcester Dining Commons", lng: -72.5251071, lat: 42.3932564 },
   { keys: ["morrill"], label: "Morrill Science Center", lng: -72.525248, lat: 42.391554 },
-  { keys: ["lgrt", "life science laboratory", "life sciences laboratory"], label: "LGRT", lng: -72.5276631, lat: 42.3939219 },
+  { keys: ["lgrt", "lederle graduate research tower", "lederle"], label: "LGRT", lng: -72.5276631, lat: 42.3939219 },
+  { keys: ["du bois", "dubois", "library"], label: "Du Bois Library", lng: -72.5281676, lat: 42.3897359 },
+  { keys: ["hasbrouck"], label: "Hasbrouck Laboratory", lng: -72.525894, lat: 42.391793 },
+  { keys: ["bartlett"], label: "Bartlett Hall", lng: -72.5288525, lat: 42.388 },
+  { keys: ["herter"], label: "Herter Hall", lng: -72.5271653, lat: 42.3872398 },
+  { keys: ["marcus"], label: "Marcus Hall", lng: -72.5285731, lat: 42.3939464 },
+  { keys: ["machmer"], label: "Machmer Hall", lng: -72.5287489, lat: 42.390563 },
+  { keys: ["thompson"], label: "Thompson Hall", lng: -72.5299498, lat: 42.3900522 },
+  { keys: ["furcolo"], label: "Furcolo Hall", lng: -72.5265082, lat: 42.3982752 },
+  { keys: ["goessmann", "goessman"], label: "Goessmann Laboratory", lng: -72.5280258, lat: 42.3931274 },
+  { keys: ["south college"], label: "South College", lng: -72.5293869, lat: 42.3895442 },
+  { keys: ["student union"], label: "Student Union", lng: -72.5275995, lat: 42.390874 },
 ]
 
 const START: Stop = { label: "ILC", lng: -72.5259025, lat: 42.3910382, start: true }
@@ -49,6 +60,24 @@ function lookupBuilding(location: string) {
 
 // Nominatim results cached for the session; campus-biased and bounded.
 const geocodeCache = new Map<string, { lng: number; lat: number } | null>()
+// Nominatim's public API allows one request per second, so serialize calls.
+let lastNominatimCall = 0
+
+async function nominatim(url: URL): Promise<{ lng: number; lat: number } | null> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const wait = 1100 - (Date.now() - lastNominatimCall)
+    if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait))
+    lastNominatimCall = Date.now()
+    const res = await fetch(url, { headers: { Accept: "application/json" } })
+    if (res.ok) {
+      const hit = (await res.json())?.[0]
+      return hit ? { lng: Number(hit.lon), lat: Number(hit.lat) } : null
+    }
+    if (res.status !== 429 && res.status !== 503) throw new Error(`Geocode failed: ${res.status}`)
+    await new Promise((resolve) => setTimeout(resolve, 1200))
+  }
+  throw new Error("Geocode rate limited")
+}
 
 async function geocode(location: string): Promise<{ lng: number; lat: number } | null> {
   const key = normalizeName(location)
@@ -63,10 +92,7 @@ async function geocode(location: string): Promise<{ lng: number; lat: number } |
   url.searchParams.set("bounded", "1")
 
   try {
-    const res = await fetch(url, { headers: { Accept: "application/json" } })
-    if (!res.ok) throw new Error(`Geocode failed: ${res.status}`)
-    const hit = (await res.json())?.[0]
-    const result = hit ? { lng: Number(hit.lon), lat: Number(hit.lat) } : null
+    const result = await nominatim(url)
     geocodeCache.set(key, result)
     return result
   } catch {
@@ -100,12 +126,11 @@ async function eventsToStops(events: IcsEventLite[], signal: AbortSignal): Promi
   return stops
 }
 
-function todayLocal() {
-  const now = new Date()
+function localDay(date: Date) {
   return [
-    now.getFullYear(),
-    String(now.getMonth() + 1).padStart(2, "0"),
-    String(now.getDate()).padStart(2, "0"),
+    date.getFullYear(),
+    String(date.getMonth() + 1).padStart(2, "0"),
+    String(date.getDate()).padStart(2, "0"),
   ].join("-")
 }
 
@@ -135,33 +160,36 @@ async function fetchWalkingRoute(stops: Stop[]): Promise<[number, number][]> {
 }
 
 /**
- * Campus map showing today's route. Stops come from the active calendar's
- * events (same `/api/schedules/:id/events` fetch the day view uses); the
- * walking route between them is drawn from keyless OSRM.
+ * Campus map showing the selected day's route. Stops come from the active
+ * calendar's events on `date` (same `/api/schedules/:id/events` fetch the day
+ * view uses); the walking route between them is drawn from keyless OSRM.
  */
 export function RouteMap({
   scheduleId,
+  date,
   className,
 }: {
   scheduleId?: string
+  date?: Date | null
   className?: string
 }) {
   const container = useRef<HTMLDivElement>(null)
   const mapRef = useRef<maplibregl.Map | null>(null)
   const markersRef = useRef<maplibregl.Marker[]>([])
-  const [loaded, setLoaded] = useState<{ scheduleId?: string; stops: Stop[] }>({ stops: [] })
+  const day = date ? localDay(date) : null
+  const [loaded, setLoaded] = useState<{ scheduleId?: string; day?: string | null; stops: Stop[] }>({ stops: [] })
   const [styleReady, setStyleReady] = useState(false)
-  // Ignore stops cached for a different calendar (e.g. after switching tabs).
+  // Ignore stops cached for a different calendar or day (e.g. after switching tabs/dates).
   const stops = useMemo(
-    () => (loaded.scheduleId === scheduleId ? loaded.stops : []),
-    [loaded, scheduleId]
+    () => (loaded.scheduleId === scheduleId && loaded.day === day ? loaded.stops : []),
+    [loaded, scheduleId, day]
   )
 
   useEffect(() => {
-    if (!scheduleId) return
+    if (!scheduleId || !day) return
 
     const controller = new AbortController()
-    const url = `/api/schedules/${encodeURIComponent(scheduleId)}/events?date=${todayLocal()}`
+    const url = `/api/schedules/${encodeURIComponent(scheduleId)}/events?date=${day}`
     void fetch(url, { signal: controller.signal })
       .then(async (response) => {
         if (!response.ok) throw new Error(`Failed to load calendar: ${response.status}`)
@@ -169,14 +197,14 @@ export function RouteMap({
         return eventsToStops(result.events ?? [], controller.signal)
       })
       .then((next) => {
-        if (!controller.signal.aborted) setLoaded({ scheduleId, stops: next })
+        if (!controller.signal.aborted) setLoaded({ scheduleId, day, stops: next })
       })
       .catch(() => {
-        if (!controller.signal.aborted) setLoaded({ scheduleId, stops: [] })
+        if (!controller.signal.aborted) setLoaded({ scheduleId, day, stops: [] })
       })
 
     return () => controller.abort()
-  }, [scheduleId])
+  }, [scheduleId, day])
 
   useEffect(() => {
     const node = container.current
