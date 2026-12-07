@@ -273,7 +273,9 @@ function EventCalendarTimeGrid({
       viewConfig.classNames?.timeGrid,
       className
     ),
-    style: { "--ec-hour-height": "4rem" } as CSSProperties,
+    style: {
+      "--ec-hour-height": view === "week" ? "4.5rem" : "4rem",
+    } as CSSProperties,
     children: (
       <>
         {/* Day-header row (sticky below the nav in page scroll mode) */}

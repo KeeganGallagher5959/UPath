@@ -7,6 +7,7 @@ import {
   Bus,
   ChevronLeft,
   CalendarDays,
+  CalendarRange,
   Flag,
   List,
   Pencil,
@@ -21,6 +22,7 @@ import {
   EventCalendar,
   useEventCalendarDay,
   useEventCalendarNavigation,
+  useEventCalendarView,
   type EventCalendarRenderEventProps,
 } from "@/components/reui/event-calendar/event-calendar"
 import { EventCalendarContent } from "@/components/reui/event-calendar/event-calendar-content"
@@ -50,6 +52,7 @@ type ClassData = {
   recurrenceId?: string
 }
 type Mode = "list" | "calendar"
+type CalendarView = "day" | "week"
 
 const INITIAL_DATE = new Date("1970-01-01T12:00:00")
 
@@ -136,13 +139,22 @@ function localTime(date: Date) {
   return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`
 }
 
-function renderChip({ occurrence, segment }: EventCalendarRenderEventProps<ClassData>) {
+function renderChip({ occurrence, segment, view }: EventCalendarRenderEventProps<ClassData>) {
   const location = occurrence.event.data?.location
   const minutes = (segment.endMin ?? 0) - (segment.startMin ?? 0)
 
   return (
-    <span className="flex h-full min-w-0 flex-col gap-0.5">
-      <span className="truncate font-semibold">{occurrence.event.title}</span>
+    <span className="flex h-full w-full min-w-0 flex-col gap-0.5">
+      <span
+        className={cn(
+          "w-full font-semibold",
+          view === "week"
+            ? "whitespace-normal break-words [overflow-wrap:anywhere] text-[11px] leading-tight"
+            : "truncate",
+        )}
+      >
+        {occurrence.event.title}
+      </span>
       {location && minutes >= 45 && (
         <span className="truncate text-[11px] font-medium text-(--ec-event-color)">
           {location}
@@ -305,9 +317,28 @@ function InitializeToday() {
   return null
 }
 
+function SyncCalendarView({ view }: { view: CalendarView }) {
+  const { setView } = useEventCalendarView()
+
+  useEffect(() => {
+    setView(view)
+  }, [view, setView])
+
+  return null
+}
+
 const MODES: { value: Mode; label: string; icon: React.ElementType }[] = [
   { value: "list", label: "List", icon: List },
   { value: "calendar", label: "Calendar", icon: CalendarDays },
+]
+
+const CALENDAR_VIEWS: {
+  value: CalendarView
+  label: string
+  icon: React.ElementType
+}[] = [
+  { value: "day", label: "Day", icon: CalendarDays },
+  { value: "week", label: "Week", icon: CalendarRange },
 ]
 
 export function DayCalendar({
@@ -321,6 +352,9 @@ export function DayCalendar({
 }) {
   const [events, setEvents] = useState<CalendarEvent<ClassData>[]>([])
   const [mode, setMode] = useState<Mode>("list")
+  const [calendarView, setCalendarView] = useState<CalendarView>("day")
+  const [selectedEvent, setSelectedEvent] =
+    useState<EventCalendarOccurrence<ClassData> | null>(null)
   const [editing, setEditing] = useState<EventCalendarOccurrence<ClassData> | null>(null)
   const [creating, setCreating] = useState(false)
   const [form, setForm] = useState<EventForm | null>(null)
@@ -537,43 +571,89 @@ export function DayCalendar({
         events={scheduleId ? events : []}
         defaultDate={INITIAL_DATE}
         defaultView="day"
-        views={["day"]}
+        views={["day", "week"]}
         dayStartHour={8}
         dayEndHour={18}
+        onEventClick={(occurrence) => setSelectedEvent(occurrence)}
         interactions={{ drag: false, resize: false, selectSlot: false }}
         renderEvent={renderChip}
-        className={cn("w-full", mode === "calendar" && "h-[32rem]")}
+        eventTooltip={{ side: "top", delay: 250 }}
+        renderEventTooltip={({ label, occurrence }) => (
+          <div className="flex max-w-64 flex-col gap-1 whitespace-normal break-words">
+            {label && <p className="font-semibold">{label}</p>}
+            {occurrence.event.data?.location && (
+              <p className="text-xs text-muted-foreground">
+                {occurrence.event.data.location}
+              </p>
+            )}
+          </div>
+        )}
+        classNames={{ eventTooltip: "max-w-64 whitespace-normal" }}
+        className={cn(
+          "w-full",
+          mode !== "list" && "h-[32rem]",
+          mode === "calendar" && calendarView === "week" && "[--ec-event-min-h:2rem]",
+        )}
       >
         <InitializeToday />
-        <header className="flex items-center justify-between gap-2 px-4 pt-3">
+        <SyncCalendarView view={calendarView} />
+        <header className="flex flex-wrap items-center justify-between gap-2 px-4 pt-3">
           <div className="flex min-w-0 items-baseline gap-2">
             <h2 className="truncate text-lg font-bold tracking-tight">{calendarName}</h2>
             <StopCount />
           </div>
 
-          <div
-            role="radiogroup"
-            aria-label="Schedule view"
-            className="flex shrink-0 items-center gap-0.5 rounded-full bg-muted p-0.5"
-          >
-            {MODES.map(({ value, label, icon: Icon }) => (
-              <button
-                key={value}
-                type="button"
-                role="radio"
-                aria-checked={mode === value}
-                onClick={() => setMode(value)}
-                className={cn(
-                  "flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
-                  mode === value
-                    ? "bg-background text-foreground shadow-xs"
-                    : "text-muted-foreground hover:text-foreground"
-                )}
+          <div className="flex shrink-0 items-center gap-2">
+            <div
+              role="radiogroup"
+              aria-label="Schedule view"
+              className="flex items-center gap-0.5 rounded-full bg-muted p-0.5"
+            >
+              {MODES.map(({ value, label, icon: Icon }) => (
+                <button
+                  key={value}
+                  type="button"
+                  role="radio"
+                  aria-checked={mode === value}
+                  onClick={() => setMode(value)}
+                  className={cn(
+                    "flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+                    mode === value
+                      ? "bg-background text-foreground shadow-xs"
+                      : "text-muted-foreground hover:text-foreground"
+                  )}
+                >
+                  <Icon className="size-3.5" />
+                  {label}
+                </button>
+              ))}
+            </div>
+            {mode === "calendar" && (
+              <div
+                role="radiogroup"
+                aria-label="Calendar time range"
+                className="flex items-center gap-0.5 rounded-full bg-muted p-0.5"
               >
-                <Icon className="size-3.5" />
-                {label}
-              </button>
-            ))}
+                {CALENDAR_VIEWS.map(({ value, label, icon: Icon }) => (
+                  <button
+                    key={value}
+                    type="button"
+                    role="radio"
+                    aria-checked={calendarView === value}
+                    onClick={() => setCalendarView(value)}
+                    className={cn(
+                      "flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+                      calendarView === value
+                        ? "bg-background text-foreground shadow-xs"
+                        : "text-muted-foreground hover:text-foreground"
+                    )}
+                  >
+                    <Icon className="size-3.5" />
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         </header>
 
@@ -595,7 +675,7 @@ export function DayCalendar({
           <EventCalendarDatePicker />
         </div>
 
-        {mode === "calendar" ? <EventCalendarContent /> : <DayList onEdit={openEditor} />}
+        {mode === "list" ? <DayList onEdit={openEditor} /> : <EventCalendarContent />}
       </EventCalendar>
 
       <Dialog
@@ -754,6 +834,48 @@ export function DayCalendar({
                   {saving ? "Saving..." : creating ? "Add event" : "Save changes"}
                 </Button>
               </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={selectedEvent !== null}
+        onOpenChange={(open) => {
+          if (!open) setSelectedEvent(null)
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle className="break-words">
+              {selectedEvent?.event.title}
+            </DialogTitle>
+          </DialogHeader>
+          {selectedEvent && (
+            <div className="flex flex-col gap-2 text-sm">
+              <p>{format(selectedEvent.start, "EEEE, MMMM d, yyyy")}</p>
+              <p className="text-muted-foreground">
+                {selectedEvent.allDay
+                  ? "All day"
+                  : `${format(selectedEvent.start, "h:mm a")} – ${format(selectedEvent.end, "h:mm a")}`}
+              </p>
+              {selectedEvent.event.data?.location && (
+                <p className="break-words text-muted-foreground">
+                  {selectedEvent.event.data.location}
+                </p>
+              )}
+              <Button
+                type="button"
+                className="mt-2"
+                disabled={!scheduleId}
+                onClick={() => {
+                  openEditor(selectedEvent)
+                  setSelectedEvent(null)
+                }}
+              >
+                <Pencil className="size-4" />
+                Edit event
+              </Button>
             </div>
           )}
         </DialogContent>
