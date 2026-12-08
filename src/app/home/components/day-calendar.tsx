@@ -313,10 +313,15 @@ const MODES: { value: Mode; label: string; icon: React.ElementType }[] = [
 export function DayCalendar({
   scheduleId,
   calendarName,
+  onDateChange,
+  onEventsChanged,
   className,
 }: {
   scheduleId?: string
   calendarName: string
+  onDateChange?: (date: Date) => void
+  /** Called after an event is added, edited, or deleted. */
+  onEventsChanged?: () => void
   className?: string
 }) {
   const [events, setEvents] = useState<CalendarEvent<ClassData>[]>([])
@@ -433,6 +438,7 @@ export function DayCalendar({
       const result = await response.json().catch(() => null)
       if (!response.ok) throw new Error(result?.error || "Failed to add event.")
       await loadEvents()
+      onEventsChanged?.()
       setCreating(false)
       setForm(null)
     } catch (createError) {
@@ -489,6 +495,7 @@ export function DayCalendar({
       const result = await response.json()
       if (!response.ok) throw new Error(result.error || "Failed to save event.")
       await loadEvents()
+      onEventsChanged?.()
       setEditing(null)
       setForm(null)
       setEditScope(null)
@@ -515,6 +522,7 @@ export function DayCalendar({
       const result = await response.json()
       if (!response.ok) throw new Error(result.error || "Failed to delete event.")
       await loadEvents()
+      onEventsChanged?.()
       setEditing(null)
       setForm(null)
       setEditScope(null)
@@ -542,6 +550,7 @@ export function DayCalendar({
         dayEndHour={18}
         interactions={{ drag: false, resize: false, selectSlot: false }}
         renderEvent={renderChip}
+        onDateChange={onDateChange}
         className={cn("w-full", mode === "calendar" && "h-[32rem]")}
       >
         <InitializeToday />

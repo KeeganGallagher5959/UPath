@@ -37,6 +37,8 @@ export default function Home() {
     const [renameValue, setRenameValue] = useState("");
     const [isRenaming, setIsRenaming] = useState(false);
     const [renameError, setRenameError] = useState<string | null>(null);
+    const [calendarDate, setCalendarDate] = useState<Date | null>(null);
+    const [mapRevision, setMapRevision] = useState(0);
 
     const [mode, setMode] = useState<TransportMode>("foot");
 
@@ -218,6 +220,8 @@ export default function Home() {
                 <div className='grid flex-1 gap-4 lg:grid-cols-2'>
                     <RouteMap
                         scheduleId={calendars[active]?.id}
+                        date={calendarDate}
+                        revision={mapRevision}
                         mode={mode}
                         onModeChange={setMode}
                         className='aspect-[4/3] w-full lg:aspect-auto lg:h-full lg:min-h-[32rem]'
@@ -225,6 +229,8 @@ export default function Home() {
                     <DayCalendar
                         scheduleId={calendars[active]?.id}
                         calendarName={activeName}
+                        onDateChange={setCalendarDate}
+                        onEventsChanged={() => setMapRevision((revision) => revision + 1)}
                         className="lg:self-start"
                     />
                 </div>

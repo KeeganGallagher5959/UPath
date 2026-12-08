@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import { Accessibility, PersonStanding } from "lucide-react"
+import { useTheme } from "next-themes"
 import { cn } from "cn"
 
 import { BrandLockup } from "@/components/brand"
@@ -12,13 +13,12 @@ import { Switch } from "@/components/ui/switch"
 import { TRANSPORT, type TransportMode } from "@/lib"
 
 const THEMES = [
-  { value: "default", label: "Default", swatch: "#ffffff" },
-  { value: "mist", label: "Mist", swatch: "#d6e6ea" },
-  { value: "sand", label: "Sand", swatch: "#eadfc5" },
-  { value: "midnight", label: "Midnight", swatch: "#1f2d3d" },
+  { value: "light", label: "Light", swatch: "#ffffff" },
+  { value: "dark", label: "Dark", swatch: "#1f2d3d" },
+  { value: "system", label: "System", swatch: "linear-gradient(135deg, #ffffff 50%, #1f2d3d 50%)" },
 ] as const
 
-type PreferenceKey = "wheelchair" | "alerts" | "contrast"
+type PreferenceKey = "wheelchair" | "alerts" | "push"
 
 const PREFERENCES: {
   key: PreferenceKey
@@ -27,18 +27,40 @@ const PREFERENCES: {
 }[] = [
   { key: "wheelchair", label: "Wheelchair-accessible routes", icon: Accessibility },
   { key: "alerts", label: "Leave-for-class alerts", icon: PersonStanding },
-  { key: "contrast", label: "High Contrast Mode", icon: Accessibility },
+  { key: "push", label: "Push notifications", icon: PersonStanding },
 ]
 
 /** Step 2 of onboarding — transport mode, theme, and accessibility prefs. */
 export function Preferences({ onContinue }: { onContinue: () => void }) {
+  const { setTheme: applyTheme } = useTheme()
   const [transport, setTransport] = React.useState<TransportMode>("foot")
-  const [theme, setTheme] = React.useState<(typeof THEMES)[number]["value"]>("default")
+  const [theme, setTheme] = React.useState<(typeof THEMES)[number]["value"]>("system")
   const [prefs, setPrefs] = React.useState<Record<PreferenceKey, boolean>>({
-    wheelchair: true,
+    wheelchair: false,
     alerts: true,
-    contrast: false,
+    push: true,
   })
+
+  // Save the choices to the profile. If saving fails, still continue:
+  // everything here can be changed later in Settings.
+  const save = async () => {
+    try {
+      await fetch("/api/profiles", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          theme,
+          mode: transport,
+          access: prefs.wheelchair,
+          class_alerts: prefs.alerts,
+          push_notifications: prefs.push,
+        }),
+      })
+    } catch {
+      // ignore, see above
+    }
+    onContinue()
+  }
 
   return (
     <div className="flex flex-col gap-7">
@@ -84,8 +106,11 @@ export function Preferences({ onContinue }: { onContinue: () => void }) {
                 type="button"
                 aria-label={label}
                 aria-pressed={selected}
-                onClick={() => setTheme(value)}
-                style={{ backgroundColor: swatch }}
+                onClick={() => {
+                  setTheme(value)
+                  applyTheme(value) // switch the app now, not only after Settings
+                }}
+                style={{ background: swatch }}
                 className={cn(
                   "size-14 rounded-xl border border-border shadow-xs transition-all outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
                   selected && "ring-2 ring-primary ring-offset-2 ring-offset-background"
@@ -122,7 +147,7 @@ export function Preferences({ onContinue }: { onContinue: () => void }) {
 
       <Button
         type="button"
-        onClick={onContinue}
+        onClick={() => void save()}
         className="h-12 w-full rounded-xl bg-primary text-lg font-semibold text-primary-foreground hover:bg-primary/90"
       >
         Continue
