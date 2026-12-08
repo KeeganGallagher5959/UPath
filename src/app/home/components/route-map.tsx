@@ -5,6 +5,7 @@ import maplibregl from "maplibre-gl"
 import "maplibre-gl/dist/maplibre-gl.css"
 import { cn } from "cn"
 import { TRANSPORT, type TransportMode } from "@/lib"
+import { lookupBuilding, normalizeName } from "@/lib/buildings"
 import { fetchRoute, inCampus, isNearLine, metersBetween } from "@/lib/routing"
 
 const MAP_MODES = TRANSPORT.filter((t) => t.value !== "bus")
@@ -34,33 +35,7 @@ const MAX_ACCURACY_M = 50 // ignore GPS readings worse than this (common indoors
 const MIN_MOVE_M = 30 // ignore tiny moves / GPS jitter
 const OFF_ROUTE_M = 40 // farther than this from the line = off route, so reroute
 
-// Known UMass Amherst campus buildings. Checked first: instant and free.
-const BUILDINGS: { keys: string[]; label: string; lng: number; lat: number }[] = [
-  { keys: ["ilc", "integrated learning center", "integrative learning center"], label: "ILC", lng: -72.5259025, lat: 42.3910382 },
-  { keys: ["isenberg", "isom"], label: "Isenberg", lng: -72.5248569, lat: 42.3868154 },
-  { keys: ["worcester"], label: "Worcester Dining Commons", lng: -72.5251071, lat: 42.3932564 },
-  { keys: ["morrill"], label: "Morrill Science Center", lng: -72.525248, lat: 42.391554 },
-  { keys: ["lgrt", "lederle graduate research tower", "lederle"], label: "LGRT", lng: -72.5276631, lat: 42.3939219 },
-  { keys: ["du bois", "dubois", "library"], label: "Du Bois Library", lng: -72.5281676, lat: 42.3897359 },
-  { keys: ["hasbrouck"], label: "Hasbrouck Laboratory", lng: -72.525894, lat: 42.391793 },
-  { keys: ["bartlett"], label: "Bartlett Hall", lng: -72.5288525, lat: 42.388 },
-  { keys: ["herter"], label: "Herter Hall", lng: -72.5271653, lat: 42.3872398 },
-  { keys: ["marcus"], label: "Marcus Hall", lng: -72.5285731, lat: 42.3939464 },
-  { keys: ["machmer"], label: "Machmer Hall", lng: -72.5287489, lat: 42.390563 },
-  { keys: ["thompson"], label: "Thompson Hall", lng: -72.5299498, lat: 42.3900522 },
-  { keys: ["furcolo"], label: "Furcolo Hall", lng: -72.5265082, lat: 42.3982752 },
-  { keys: ["goessmann", "goessman"], label: "Goessmann Laboratory", lng: -72.5280258, lat: 42.3931274 },
-  { keys: ["south college"], label: "South College", lng: -72.5293869, lat: 42.3895442 },
-  { keys: ["student union"], label: "Student Union", lng: -72.5275995, lat: 42.390874 },
-]
-
-const normalizeName = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
-
-function lookupBuilding(location: string) {
-  const has = normalizeName(location)
-  if (!has) return null
-  return BUILDINGS.find((b) => b.keys.some((key) => has.includes(key))) ?? null
-}
+// Known campus buildings live in `@/lib/buildings` (shared with the calendar).
 
 // Geocoded names cached for the session.
 const geocodeCache = new Map<string, { lng: number; lat: number } | null>()
@@ -173,7 +148,11 @@ export function RouteMap({
 
   // Today with a location: you → each class that hasn't started yet.
   // Otherwise: class → class.
-  const isToday = day === localDay(new Date())
+  const [today, setToday] = useState<string | null>(null)
+  useEffect(() => {
+    setToday(localDay(new Date()))
+  }, [])
+  const isToday = day !== null && day === today
   const stops = useMemo(() => {
     if (!isToday || !here) return classStops
     const now = nowHHMM()

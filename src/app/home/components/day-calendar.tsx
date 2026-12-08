@@ -36,6 +36,7 @@ import type {
   EventCalendarOccurrence,
 } from "@/components/reui/event-calendar/event-calendar-types"
 import { deduplicateEvents, type IcsEvent } from "@/lib/ics/parseIcs"
+import { lookupBuilding, walkMinutesBetween } from "@/lib/buildings"
 import { EVENT_COLOR_OPTIONS, getEventColor } from "@/lib/ics/eventColors"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -52,14 +53,6 @@ type ClassData = {
 type Mode = "list" | "calendar"
 
 const INITIAL_DATE = new Date("1970-01-01T12:00:00")
-
-const WALK_FROM_ILC: Record<string, number> = {
-  ILC: 0,
-  "Morrill Science Center": 3,
-  "Worcester Dining Commons": 6,
-  LGRT: 8,
-  Isenberg: 9,
-}
 
 function makeDate(date: string, time: string) {
   const value = new Date(`${date}T${time}:00`)
@@ -171,11 +164,44 @@ function legTo(
   const b = to.event.data?.building ?? ""
   if (a === b) return { kind: "same", label: "Same building" }
 
-  const walk = Math.max(3, Math.abs((WALK_FROM_ILC[a] ?? 5) - (WALK_FROM_ILC[b] ?? 5)) + 3)
+  const fromBuilding = lookupBuilding(a)
+  const toBuilding = lookupBuilding(b)
+  const walk = fromBuilding && toBuilding ? walkMinutesBetween(fromBuilding, toBuilding) : 5
   const gap = Math.round((to.start.getTime() - from.end.getTime()) / 60_000)
   if (gap < walk + 2) return { kind: "tight", label: `Tight connection · ${walk} min` }
   if (walk >= 10) return { kind: "bus", label: `Bus 30 · ${walk - 4} min` }
   return { kind: "walk", label: `${walk} min walk` }
+}
+
+/**
+ * The user's position, read once. Only reads if geolocation was already granted
+ * (e.g. by the map), so opening the calendar never triggers a permission prompt.
+ */
+function useUserPosition() {
+  const [pos, setPos] = React.useState<{ lng: number; lat: number } | null>(null)
+  useEffect(() => {
+    if (typeof navigator === "undefined" || !navigator.geolocation) return
+    const permissions = navigator.permissions
+    if (!permissions) return
+    let active = true
+    permissions
+      .query({ name: "geolocation" as PermissionName })
+      .then((status) => {
+        if (!active || status.state !== "granted") return
+        navigator.geolocation.getCurrentPosition(
+          (p) => {
+            if (active) setPos({ lng: p.coords.longitude, lat: p.coords.latitude })
+          },
+          () => {},
+          { maximumAge: 120_000, timeout: 8_000 },
+        )
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [])
+  return pos
 }
 
 function DayList({
@@ -196,6 +222,10 @@ function DayList({
     (a, b) => a.start.getTime() - b.start.getTime(),
   )
 
+  const userPos = useUserPosition()
+  const firstBuilding = stops[0] ? lookupBuilding(stops[0].event.data?.building ?? "") : null
+  const toFirst = userPos && firstBuilding ? walkMinutesBetween(userPos, firstBuilding) : null
+
   if (stops.length === 0) {
     return (
       <div className="flex flex-col items-center gap-1 border-t border-border px-4 py-12 text-center">
@@ -206,7 +236,14 @@ function DayList({
   }
 
   return (
-    <ul className="flex flex-col border-t border-border px-2 sm:px-3">
+    <>
+      {toFirst !== null && (
+        <p className="flex items-center gap-1.5 border-t border-border px-4 pt-3 text-xs font-medium text-muted-foreground">
+          <PersonStanding className="size-3.5" />
+          {toFirst} min walk from your location to {stops[0].event.title}
+        </p>
+      )}
+      <ul className="flex flex-col border-t border-border px-2 sm:px-3">
       {stops.map((stop, i) => {
         const leg = legTo(stop, stops[i + 1])
         const { icon: Icon, avatar, meta } = LEG_STYLES[leg.kind]
@@ -258,7 +295,8 @@ function DayList({
           </li>
         )
       })}
-    </ul>
+      </ul>
+    </>
   )
 }
 
