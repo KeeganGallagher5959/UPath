@@ -125,7 +125,11 @@ type EventForm = {
   startDate: string
   startTime: string
   endTime: string
+  repeatWeekly: boolean
+  repeatUntil: string
 }
+
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
 
 function localDate(date: Date) {
   return [
@@ -408,6 +412,8 @@ export function DayCalendar({
       startDate: localDate(occurrence.start),
       startTime: localTime(occurrence.start),
       endTime: localTime(occurrence.end),
+      repeatWeekly: false,
+      repeatUntil: "",
     })
     setError(null)
   }
@@ -425,6 +431,8 @@ export function DayCalendar({
       startDate: localDate(date),
       startTime: "09:00",
       endTime: "10:00",
+      repeatWeekly: false,
+      repeatUntil: "",
     })
     setError(null)
   }
@@ -461,6 +469,12 @@ export function DayCalendar({
             ...(form.allDay
               ? {}
               : { startTime: form.startTime, endTime: form.endTime }),
+            ...(form.repeatWeekly
+              ? {
+                  days: [WEEKDAYS[new Date(`${form.startDate}T12:00:00`).getDay()]],
+                  ...(form.repeatUntil ? { until: form.repeatUntil } : {}),
+                }
+              : {}),
           }),
         },
       )
@@ -789,6 +803,40 @@ export function DayCalendar({
                   onChange={(event) => setForm({ ...form, startDate: event.target.value })}
                 />
               </div>
+              {creating && (
+                <div className="flex flex-col gap-3">
+                  <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm font-medium">
+                    <input
+                      type="checkbox"
+                      className="size-4 accent-primary"
+                      checked={form.repeatWeekly}
+                      onChange={(event) =>
+                        setForm({ ...form, repeatWeekly: event.target.checked })
+                      }
+                    />
+                    <span>Repeat weekly</span>
+                  </label>
+                  {form.repeatWeekly && (
+                    <div className="flex flex-col gap-2">
+                      <Label htmlFor="calendar-event-repeat-until">
+                        Repeat until (optional)
+                      </Label>
+                      <Input
+                        id="calendar-event-repeat-until"
+                        type="date"
+                        min={form.startDate}
+                        value={form.repeatUntil}
+                        onChange={(event) =>
+                          setForm({ ...form, repeatUntil: event.target.value })
+                        }
+                      />
+                      <p className="text-xs text-muted-foreground">
+                        Leave blank to repeat indefinitely.
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
               {!form.allDay && (
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div className="flex flex-col gap-2">
