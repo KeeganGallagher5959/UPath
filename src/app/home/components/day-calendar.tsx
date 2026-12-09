@@ -5,6 +5,8 @@ import { useEffect, useState } from "react"
 import { format } from "date-fns"
 import {
   Bus,
+  Calendar,
+  ChevronDown,
   ChevronLeft,
   CalendarDays,
   CalendarRange,
@@ -30,7 +32,6 @@ import {
   EventCalendarDatePicker,
   EventCalendarNavNext,
   EventCalendarNavPrev,
-  EventCalendarNavToday,
   EventCalendarTitle,
 } from "@/components/reui/event-calendar/event-calendar-nav"
 import type {
@@ -43,6 +44,13 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 
 type ClassData = {
   eventId: string
@@ -52,7 +60,7 @@ type ClassData = {
   recurrenceId?: string
 }
 type Mode = "list" | "calendar"
-type CalendarView = "day" | "week"
+type CalendarView = "day" | "week" | "month"
 
 const INITIAL_DATE = new Date("1970-01-01T12:00:00")
 
@@ -144,6 +152,8 @@ function localTime(date: Date) {
 }
 
 function renderChip({ occurrence, segment, view }: EventCalendarRenderEventProps<ClassData>) {
+  if (view === "month") return null
+
   const location = occurrence.event.data?.location
   const minutes = (segment.endMin ?? 0) - (segment.startMin ?? 0)
 
@@ -278,19 +288,6 @@ function DayList({
   )
 }
 
-function StopCount() {
-  const { date } = useEventCalendarNavigation()
-  const { segments } = useEventCalendarDay(date)
-  const count = new Set(
-    [...segments.allDay, ...segments.timed].map((segment) => segment.occurrence.key),
-  ).size
-  return (
-    <span className="text-xs font-medium text-muted-foreground">
-      {count} {count === 1 ? "stop" : "stops"}
-    </span>
-  )
-}
-
 function AddEventButton({ onAdd, disabled }: {
   onAdd: (date: Date) => void,
   disabled?: boolean,
@@ -301,12 +298,12 @@ function AddEventButton({ onAdd, disabled }: {
       type="button"
       variant="outline"
       size="sm"
-      className="gap-1.5"
+      className="shrink-0 gap-1.5"
       disabled={disabled}
       onClick={() => onAdd(date)}
     >
       <Plus className="size-4" />
-      Add event
+      <span className="sr-only sm:not-sr-only">Add event</span>
     </Button>
   )
 }
@@ -336,14 +333,44 @@ const MODES: { value: Mode; label: string; icon: React.ElementType }[] = [
   { value: "calendar", label: "Calendar", icon: CalendarDays },
 ]
 
-const CALENDAR_VIEWS: {
+const CALENDAR_VIEWS: Record<CalendarView, { label: string; icon: React.ElementType }> = {
+  day: { label: "Day", icon: CalendarDays },
+  week: { label: "Week", icon: CalendarRange },
+  month: { label: "Month", icon: Calendar },
+}
+
+function CalendarViewMenu({
+  value,
+  onChange,
+}: {
   value: CalendarView
-  label: string
-  icon: React.ElementType
-}[] = [
-  { value: "day", label: "Day", icon: CalendarDays },
-  { value: "week", label: "Week", icon: CalendarRange },
-]
+  onChange: (view: CalendarView) => void
+}) {
+  const { label, icon: Icon } = CALENDAR_VIEWS[value]
+
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        aria-label="Calendar time range"
+        className="flex shrink-0 items-center gap-1.5 justify-self-end rounded-full bg-muted px-3 py-1.5 text-xs font-semibold transition-colors outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
+      >
+        <Icon className="size-3.5" />
+        {label}
+        <ChevronDown className="size-3.5 text-muted-foreground" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="min-w-32">
+        <DropdownMenuRadioGroup value={value} onValueChange={onChange}>
+          {Object.entries(CALENDAR_VIEWS).map(([view, { label, icon: Icon }]) => (
+            <DropdownMenuRadioItem key={view} value={view} closeOnClick>
+              <Icon className="size-4" />
+              {label}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
 
 export function DayCalendar({
   scheduleId,
@@ -577,7 +604,8 @@ export function DayCalendar({
   return (
     <section
       className={cn(
-        "flex flex-col overflow-hidden rounded-2xl border border-border bg-card",
+        "flex min-h-0 flex-col overflow-hidden rounded-2xl border border-border bg-card",
+        mode !== "list" && "flex-1",
         className
       )}
     >
@@ -585,7 +613,7 @@ export function DayCalendar({
         events={scheduleId ? events : []}
         defaultDate={INITIAL_DATE}
         defaultView="day"
-        views={["day", "week"]}
+        views={["day", "week", "month"]}
         dayStartHour={8}
         dayEndHour={18}
         onEventClick={(occurrence) => setSelectedEvent(occurrence)}
@@ -604,71 +632,44 @@ export function DayCalendar({
         )}
         classNames={{ eventTooltip: "max-w-64 whitespace-normal" }}
         className={cn(
-          "w-full",
-          mode !== "list" && "h-[32rem]",
+          "min-h-0 w-full flex-1",
+          mode !== "list" && "lg:h-[32rem] lg:flex-none",
           mode === "calendar" && calendarView === "week" && "[--ec-event-min-h:2rem]",
         )}
       >
         <InitializeToday />
-        <SyncCalendarView view={calendarView} />
-        <header className="flex flex-wrap items-center justify-between gap-2 px-4 pt-3">
-          <div className="flex min-w-0 items-baseline gap-2">
-            <h2 className="truncate text-lg font-bold tracking-tight">{calendarName}</h2>
-            <StopCount />
+        <SyncCalendarView view={mode === "list" ? "day" : calendarView} />
+        <header className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 px-4 pt-3">
+          <h2 className="min-w-0 truncate text-lg font-bold tracking-tight">{calendarName}</h2>
+
+          <div
+            role="radiogroup"
+            aria-label="Schedule view"
+            className="flex items-center gap-0.5 rounded-full bg-muted p-0.5"
+          >
+            {MODES.map(({ value, label, icon: Icon }) => (
+              <button
+                key={value}
+                type="button"
+                role="radio"
+                aria-checked={mode === value}
+                onClick={() => setMode(value)}
+                className={cn(
+                  "flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+                  mode === value
+                    ? "bg-background text-foreground shadow-xs"
+                    : "text-muted-foreground hover:text-foreground"
+                )}
+              >
+                <Icon className="size-3.5" />
+                <span className="sr-only sm:not-sr-only">{label}</span>
+              </button>
+            ))}
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
-            <div
-              role="radiogroup"
-              aria-label="Schedule view"
-              className="flex items-center gap-0.5 rounded-full bg-muted p-0.5"
-            >
-              {MODES.map(({ value, label, icon: Icon }) => (
-                <button
-                  key={value}
-                  type="button"
-                  role="radio"
-                  aria-checked={mode === value}
-                  onClick={() => setMode(value)}
-                  className={cn(
-                    "flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
-                    mode === value
-                      ? "bg-background text-foreground shadow-xs"
-                      : "text-muted-foreground hover:text-foreground"
-                  )}
-                >
-                  <Icon className="size-3.5" />
-                  {label}
-                </button>
-              ))}
-            </div>
-            {mode === "calendar" && (
-              <div
-                role="radiogroup"
-                aria-label="Calendar time range"
-                className="flex items-center gap-0.5 rounded-full bg-muted p-0.5"
-              >
-                {CALENDAR_VIEWS.map(({ value, label, icon: Icon }) => (
-                  <button
-                    key={value}
-                    type="button"
-                    role="radio"
-                    aria-checked={calendarView === value}
-                    onClick={() => setCalendarView(value)}
-                    className={cn(
-                      "flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
-                      calendarView === value
-                        ? "bg-background text-foreground shadow-xs"
-                        : "text-muted-foreground hover:text-foreground"
-                    )}
-                  >
-                    <Icon className="size-3.5" />
-                    {label}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
+          {mode === "calendar" && (
+            <CalendarViewMenu value={calendarView} onChange={setCalendarView} />
+          )}
         </header>
 
         {scheduleId && loadError && (
@@ -677,19 +678,21 @@ export function DayCalendar({
           </p>
         )}
 
-        <div className="flex flex-wrap items-center gap-1 px-2 py-2">
-          <div className="flex items-center gap-1">
-            <EventCalendarNavToday className="min-w-16 bg-primary px-3 font-semibold text-primary-foreground hover:bg-primary/80" />
-            <EventCalendarNavPrev />
-            <EventCalendarNavNext />
-          </div>
-          <EventCalendarTitle className="ms-2" />
-          <div className="grow" />
+        <div className="flex items-center gap-1 px-2 py-2">
+          <EventCalendarNavPrev />
+          <EventCalendarNavNext />
+          <EventCalendarTitle className="ms-1 flex-1" />
           <AddEventButton onAdd={openCreator} disabled={!scheduleId} />
           <EventCalendarDatePicker />
         </div>
 
-        {mode === "list" ? <DayList onEdit={openEditor} /> : <EventCalendarContent />}
+        {mode === "list" ? (
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <DayList onEdit={openEditor} />
+          </div>
+        ) : (
+          <EventCalendarContent />
+        )}
       </EventCalendar>
 
       <Dialog
