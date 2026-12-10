@@ -205,7 +205,7 @@ export default function Home() {
                 <div className='grid flex-1 gap-4 lg:grid-cols-2'>
                     <RouteMap
                         scheduleId={calendars[active]?.id}
-                        className='aspect-[4/3] w-full lg:aspect-auto lg:h-full lg:min-h-[32rem]'
+                        className='aspect-[4/3] w-full lg:aspect-auto lg:h-[32rem] lg:self-start'
                     />
                     <DayCalendar
                         scheduleId={calendars[active]?.id}

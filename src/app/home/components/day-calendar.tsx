@@ -583,14 +583,14 @@ export function DayCalendar({
           </p>
         )}
 
-        <div className="flex flex-wrap items-center gap-1 px-2 py-2">
-          <div className="flex items-center gap-1">
-            <EventCalendarNavToday className="min-w-16 bg-primary px-3 font-semibold text-primary-foreground hover:bg-primary/80" />
-            <EventCalendarNavPrev />
-            <EventCalendarNavNext />
-          </div>
-          <EventCalendarTitle className="ms-2" />
-          <div className="grow" />
+        <div className="flex items-center gap-1 px-2 pt-2">
+          <EventCalendarNavToday className="min-w-16 bg-primary px-3 font-semibold text-primary-foreground hover:bg-primary/80" />
+          <EventCalendarNavPrev />
+          <EventCalendarNavNext />
+          <EventCalendarTitle className="ms-2 min-w-0 truncate" />
+        </div>
+
+        <div className="flex items-center justify-start gap-1 px-2 pb-2">
           <AddEventButton onAdd={openCreator} disabled={!scheduleId} />
           <EventCalendarDatePicker />
         </div>
