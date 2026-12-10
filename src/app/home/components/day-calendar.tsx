@@ -32,6 +32,7 @@ import {
   EventCalendarDatePicker,
   EventCalendarNavNext,
   EventCalendarNavPrev,
+  EventCalendarNavToday,
   EventCalendarTitle,
 } from "@/components/reui/event-calendar/event-calendar-nav"
 import type {
@@ -101,6 +102,11 @@ function buildEvents(events: IcsEvent[]): CalendarEvent<ClassData>[] {
     const [originalDate, originalTime] = event.recurrenceId?.split("T") ?? []
     const originalStart =
       originalDate && originalTime ? makeDate(originalDate, originalTime) ?? undefined : undefined
+    const excludedOccurrences = event.excludedOccurrences?.flatMap((value) => {
+      const [date, time] = value.split("T")
+      const excluded = date && time ? makeDate(date, time) : null
+      return excluded ? [excluded] : []
+    })
     const color = getEventColor(event.color) ?? EVENT_COLOR_OPTIONS[index % EVENT_COLOR_OPTIONS.length]
 
     return [{
@@ -114,6 +120,7 @@ function buildEvents(events: IcsEvent[]): CalendarEvent<ClassData>[] {
       recurrence: recurrenceRule,
       recurringEventId: event.recurrenceId ? event.id : undefined,
       originalStart,
+      excludedOccurrences,
       data: {
         eventId: event.id,
         location: event.location,
@@ -391,6 +398,7 @@ export function DayCalendar({
   const [form, setForm] = useState<EventForm | null>(null)
   const [editScope, setEditScope] = useState<"occurrence" | "following" | null>(null)
   const [scopePromptOpen, setScopePromptOpen] = useState(false)
+  const [deletePromptOpen, setDeletePromptOpen] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -431,6 +439,7 @@ export function DayCalendar({
     const isRecurring = Boolean(occurrence.event.recurrence || occurrence.event.data?.recurrenceId)
     setEditScope(isRecurring ? null : "following")
     setScopePromptOpen(false)
+    setDeletePromptOpen(false)
     setForm({
       name: occurrence.event.title,
       color: occurrence.event.data?.colorName ?? EVENT_COLOR_OPTIONS[0].name,
@@ -449,6 +458,7 @@ export function DayCalendar({
     setEditing(null)
     setEditScope(null)
     setScopePromptOpen(false)
+    setDeletePromptOpen(false)
     setCreating(true)
     setForm({
       name: "",
@@ -575,17 +585,38 @@ export function DayCalendar({
     }
   }
 
-  const deleteEvent = async () => {
+  const deleteEvent = async (scopeChoice?: "occurrence" | "series") => {
     if (!scheduleId || !editing) return
     const eventId = editing.event.data?.eventId
     if (!eventId) return
+    const isRecurring = Boolean(editing.event.recurrence || editing.event.data?.recurrenceId)
+    const scope = scopeChoice ?? (isRecurring ? undefined : "series")
+    if (isRecurring && !scope) {
+      setDeletePromptOpen(true)
+      return
+    }
+    const deleteScope = scope ?? "series"
 
     setSaving(true)
     setError(null)
+    setDeletePromptOpen(false)
     try {
       const response = await fetch(
         `/api/schedules/${encodeURIComponent(scheduleId)}/events/${encodeURIComponent(eventId)}`,
-        { method: "DELETE" },
+        {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            scope: deleteScope,
+            ...(deleteScope === "occurrence"
+              ? {
+                  occurrenceDate:
+                    editing.event.data?.recurrenceId ??
+                    `${localDate(editing.start)}T${localTime(editing.start)}`,
+                }
+              : {}),
+          }),
+        },
       )
       const result = await response.json()
       if (!response.ok) throw new Error(result.error || "Failed to delete event.")
@@ -594,6 +625,7 @@ export function DayCalendar({
       setForm(null)
       setEditScope(null)
       setScopePromptOpen(false)
+      setDeletePromptOpen(false)
     } catch (deleteError) {
       setError(deleteError instanceof Error ? deleteError.message : "Failed to delete event.")
     } finally {
@@ -680,6 +712,7 @@ export function DayCalendar({
 
         <div className="flex items-center gap-1 px-2 py-2">
           <EventCalendarNavPrev />
+          <EventCalendarNavToday className="min-w-16 bg-primary px-3 font-semibold text-primary-foreground shadow-sm hover:bg-primary/90" />
           <EventCalendarNavNext />
           <EventCalendarTitle className="ms-1 flex-1" />
           <AddEventButton onAdd={openCreator} disabled={!scheduleId} />
@@ -704,25 +737,31 @@ export function DayCalendar({
             setForm(null)
             setEditScope(null)
             setScopePromptOpen(false)
+            setDeletePromptOpen(false)
             setError(null)
           }
         }}
       >
         <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
-          {scopePromptOpen && (
+          {(scopePromptOpen || deletePromptOpen) && (
             <Button
               type="button"
               variant="ghost"
               size="icon"
               aria-label="Back to editing"
               className="absolute top-3 left-3"
-              onClick={() => setScopePromptOpen(false)}
+              onClick={() => {
+                setScopePromptOpen(false)
+                setDeletePromptOpen(false)
+              }}
             >
               <ChevronLeft className="size-4" />
             </Button>
           )}
-          <DialogHeader className={cn(scopePromptOpen && "pl-10")}>
-            <DialogTitle>{creating ? "Add event" : "Edit event"}</DialogTitle>
+          <DialogHeader className={cn((scopePromptOpen || deletePromptOpen) && "pl-10")}>
+            <DialogTitle>
+              {creating ? "Add event" : deletePromptOpen ? "Delete event" : "Edit event"}
+            </DialogTitle>
           </DialogHeader>
           {editing && scopePromptOpen && (
             <div className="flex flex-col gap-3">
@@ -737,7 +776,31 @@ export function DayCalendar({
               </Button>
             </div>
           )}
-          {form && !scopePromptOpen && (
+          {editing && deletePromptOpen && (
+            <div className="flex flex-col gap-3">
+              <p className="text-sm text-muted-foreground">
+                This event repeats. Which would you like to delete?
+              </p>
+              {error && <p className="text-sm text-destructive">{error}</p>}
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => void deleteEvent("occurrence")}
+                disabled={saving}
+              >
+                Only this occurrence
+              </Button>
+              <Button
+                type="button"
+                variant="destructive"
+                onClick={() => void deleteEvent("series")}
+                disabled={saving}
+              >
+                Entire series
+              </Button>
+            </div>
+          )}
+          {form && !scopePromptOpen && !deletePromptOpen && (
             <div className="flex flex-col gap-4">
               <div className="flex flex-col gap-2">
                 <Label htmlFor="calendar-event-name">Name</Label>

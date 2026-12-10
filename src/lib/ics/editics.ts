@@ -43,6 +43,11 @@ export interface EventChanges {
     scope?: "occurrence" | "following";
     occurrenceDate?: string;
 }
+
+export interface DeleteEventOptions {
+    scope?: "occurrence" | "series";
+    occurrenceDate?: string;
+}
  
 export type EditResult =
     | { ok: true; text: string; id: string }
@@ -324,18 +329,6 @@ function findBlocks(lines: string[]): EventBlock[] {
         i = end;
     }
     return blocks;
-}
-
-// Position of VEVENT with this UID: start = BEGIN line, end = END line.
-function findBlock(lines: string[], eventId: string): { start: number, end: number } | null {
-    const candidates = new Set([eventId.trim()]);
-    try {
-        candidates.add(decodeURIComponent(eventId).trim());
-    } catch {
-        // A malformed encoded ID can still be an exact calendar ID.
-    }
-    const block = findBlocks(lines).find(({ event }) => candidates.has(event.id.trim()));
-    return block ? { start: block.start, end: block.end } : null;
 }
 
 /** Final safety check: the edited text must still contain a readable event. */
@@ -1062,12 +1055,118 @@ export function updateEvent(text: string, eventId: string, changes: EventChanges
 
 /* --------------------------- Delete event --------------------------- */
 
-export function deleteEvent(text: string, eventId: string): EditResult {
+export function deleteEvent(
+    text: string,
+    eventId: string,
+    options: DeleteEventOptions = {},
+): EditResult {
     const lines = splitLines(text);
-    const block = findBlock(lines, eventId);
-    if (!block) return fail("not_found", "Event not found.");
-    lines.splice(block.start, block.end - block.start + 1);
-    return { ok: true, text: lines.join(eolOf(text)), id: eventId};
+    const candidates = new Set([eventId.trim()]);
+    try {
+        candidates.add(decodeURIComponent(eventId).trim());
+    } catch {
+        // A malformed encoded ID can still be an exact calendar ID.
+    }
+
+    const blocks = findBlocks(lines);
+    const selected = blocks.find(({ event }) => candidates.has(event.id.trim()));
+    if (!selected) return fail("not_found", "Event not found.");
+
+    const scope = options.scope ?? "series";
+    if (scope !== "occurrence" && scope !== "series") {
+        return fail("invalid", "Choose whether to delete this occurrence or the entire series.");
+    }
+
+    if (scope === "occurrence") {
+        const master = blocks.find(
+            ({ event }) => event.id === selected.event.id && event.recurrence,
+        );
+        if (!master?.event.supportedRecurrence) {
+            return fail("invalid", "Only supported recurring events can be deleted one occurrence at a time.");
+        }
+        const masters = blocks.filter(
+            ({ event }) =>
+                event.recurrence &&
+                eventDeduplicationKey(event) === eventDeduplicationKey(master.event),
+        );
+        const masterIds = new Set(masters.map(({ event }) => event.id));
+
+        const occurrenceDate = options.occurrenceDate?.trim() ?? "";
+        const match = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})$/.exec(occurrenceDate);
+        if (
+            !match ||
+            !isRealDate(match[1]) ||
+            !isTime(match[2]) ||
+            !getOccurrences(
+                { ...master.event, excludedOccurrences: [] },
+                match[1],
+                match[1],
+            ).includes(match[1])
+        ) {
+            return fail("invalid", "Choose a valid occurrence of the selected event.");
+        }
+
+        const matchingOverrides = findBlocks(lines).filter(
+            ({ event }) =>
+                masterIds.has(event.id) && event.recurrenceId === occurrenceDate,
+        );
+        for (const block of matchingOverrides.reverse()) {
+            lines.splice(block.start, block.end - block.start + 1);
+        }
+
+        const [date, time] = match.slice(1);
+        const cancellations = masters.flatMap(({ event }) => [
+            "BEGIN:VEVENT",
+            `UID:${event.id}`,
+            ...(event.allDay
+                ? [`RECURRENCE-ID;VALUE=DATE:${dateValue(date)}`]
+                : [`RECURRENCE-ID:${dtValue(date, time)}`]),
+            `DTSTAMP:${stamp()}`,
+            ...(event.allDay
+                ? [`DTSTART;VALUE=DATE:${dateValue(date)}`]
+                : [
+                    `DTSTART:${dtValue(date, event.startTime)}`,
+                    `DURATION:${durationValue(event.durationMinutes)}`,
+                ]),
+            "STATUS:CANCELLED",
+            "END:VEVENT",
+        ]);
+        const endIndex = lines.map((line) => line.trim().toUpperCase()).lastIndexOf("END:VCALENDAR");
+        if (endIndex < 0) return fail("invalid", "Not a valid file.");
+        lines.splice(endIndex, 0, ...cancellations);
+        return verify(lines.join(eolOf(text)), master.event.id);
+    }
+
+    const root = selected.event.recurrenceId
+        ? blocks.find(({ event }) => event.id === selected.event.id && event.recurrence) ?? selected
+        : selected;
+    const matchingSeries = blocks.filter(
+        ({ event }) =>
+            event.id === root.event.id ||
+            (eventDeduplicationKey(event) === eventDeduplicationKey(root.event) &&
+                (Boolean(event.recurrence) || !event.recurrenceId)),
+    );
+    const seriesIds = new Set(
+        blocks
+            .filter(
+                ({ event }) =>
+                    matchingSeries.some((series) => series.event.id === event.id) ||
+                    (root.event.seriesSegmentId &&
+                        event.seriesSegmentId === root.event.seriesSegmentId),
+            )
+            .map(({ event }) => event.id),
+    );
+    for (const block of blocks.reverse()) {
+        if (
+            seriesIds.has(block.event.id) ||
+            (root.event.seriesSegmentId &&
+                block.event.seriesSegmentId === root.event.seriesSegmentId)
+        ) {
+            lines.splice(block.start, block.end - block.start + 1);
+        }
+    }
+
+    return { ok: true, text: lines.join(eolOf(text)), id: root.event.id };
 }
 
 /* --------------------------- Calendar name --------------------------- */

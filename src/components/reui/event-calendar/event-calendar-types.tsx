@@ -50,6 +50,8 @@ interface CalendarEvent<TData = unknown> {
   recurringEventId?: EventCalendarEventId
   /** Which occurrence it replaces (RECURRENCE-ID semantics). */
   originalStart?: Date
+  /** Original recurrence start instants omitted from this event's series. */
+  excludedOccurrences?: Date[]
   /** Token or css color; flows to the --ec-event-color css var. */
   color?: string
   /** Excluded from drag and resize regardless of interactions state. */
