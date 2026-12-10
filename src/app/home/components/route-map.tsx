@@ -216,11 +216,11 @@ export function RouteMap({
 
     geolocate.on("geolocate", (e: GeolocationPosition) => {
       setLocationError(false)
-      if (e.coords.accuracy > MAX_ACCURACY_M) return
       const next = { lng: e.coords.longitude, lat: e.coords.latitude }
       if (!inCampus(next)) return
       setHere((prev) => {
-        if (!prev) return next
+        if (!prev) return next // first reading: use it even if rough, better than no route
+        if (e.coords.accuracy > MAX_ACCURACY_M) return prev
         if (metersBetween(prev, next) < MIN_MOVE_M) return prev
         // Like Google Maps: keep the route while you follow it, reroute when you leave it.
         return isNearLine(next, routeLineRef.current, OFF_ROUTE_M) ? prev : next
