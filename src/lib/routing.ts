@@ -6,6 +6,24 @@ export function startMode(saved: unknown): TransportMode {
     return saved === "bike" || saved === "car" ? saved : "foot"
 }
 
+/** A class is "missed" once this many minutes have passed since its start. */
+export const MISSED_AFTER_MIN = 20
+
+/** "HH:MM" → minutes since midnight, or null if not a valid time. */
+export function minutesOfDay(hhmm: string | null | undefined): number | null {
+    if (!hhmm) return null
+    const match = /^(\d{1,2}):(\d{2})$/.exec(hhmm.trim())
+    if (!match) return null
+    return Number(match[1]) * 60 + Number(match[2])
+}
+
+/** True if a class starting at `hhmm` started more than MISSED_AFTER_MIN minutes before `nowMin`. */
+export function hasMissed(hhmm: string | null | undefined, nowMin: number): boolean {
+    const start = minutesOfDay(hhmm)
+    if (start === null) return false
+    return nowMin - start > MISSED_AFTER_MIN
+}
+
 // Box around campus and downtown Amherst. Routes and live position only count inside it.
 const CAMPUS_AREA = { west: -72.56, south: 42.36, east: -72.48, north: 42.42 }
 

@@ -6,7 +6,8 @@ import "maplibre-gl/dist/maplibre-gl.css"
 import { cn } from "cn"
 import { TRANSPORT, type TransportMode } from "@/lib"
 import { lookupBuilding, normalizeName } from "@/lib/buildings"
-import { fetchRoute, inCampus, isNearLine, metersBetween } from "@/lib/routing"
+import { fetchRoute, hasMissed, inCampus, isNearLine, metersBetween } from "@/lib/routing"
+import { useNowMinutes } from "@/lib/use-now"
 
 const MAP_MODES = TRANSPORT.filter((t) => t.value !== "bus")
 
@@ -95,12 +96,6 @@ function localDay(date: Date) {
   ].join("-")
 }
 
-/** Current local time as "HH:MM", to compare with event start times. */
-function nowHHMM() {
-  const now = new Date()
-  return `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`
-}
-
 /**
  * Campus map for the selected day. Shows the user's live position (blue dot)
  * and routes them to their next classes; on other days, or without location,
@@ -146,20 +141,21 @@ export function RouteMap({
     [loaded, scheduleId, day]
   )
 
-  // Today with a location: you → each class that hasn't started yet.
-  // Otherwise: class → class.
+  // Today only: drop classes missed more than MISSED_AFTER_MIN minutes ago,
+  // and route from the user (blue dot) to what's left. Other days: class → class.
   const [today, setToday] = useState<string | null>(null)
   useEffect(() => {
     setToday(localDay(new Date()))
   }, [])
+  const nowMin = useNowMinutes()
   const isToday = day !== null && day === today
   const stops = useMemo(() => {
-    if (!isToday || !here) return classStops
-    const now = nowHHMM()
-    const upcoming = classStops.filter((s) => (s.startTime ?? "") > now)
-    if (!upcoming.length) return classStops
-    return [{ label: "You", lng: here.lng, lat: here.lat, you: true }, ...upcoming]
-  }, [classStops, here, isToday])
+    const visible = isToday && nowMin !== null
+      ? classStops.filter((s) => !hasMissed(s.startTime, nowMin))
+      : classStops
+    if (!isToday || !here) return visible
+    return [{ label: "You", lng: here.lng, lat: here.lat, you: true }, ...visible]
+  }, [classStops, here, isToday, nowMin])
 
   useEffect(() => {
     if (!scheduleId || !day) return

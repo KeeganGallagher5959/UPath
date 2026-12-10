@@ -37,6 +37,8 @@ import type {
 } from "@/components/reui/event-calendar/event-calendar-types"
 import { deduplicateEvents, type IcsEvent } from "@/lib/ics/parseIcs"
 import { lookupBuilding, walkMinutesBetween } from "@/lib/buildings"
+import { hasMissed } from "@/lib/routing"
+import { useNowMinutes } from "@/lib/use-now"
 import { EVENT_COLOR_OPTIONS, getEventColor } from "@/lib/ics/eventColors"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -222,15 +224,25 @@ function DayList({
     (a, b) => a.start.getTime() - b.start.getTime(),
   )
 
+  const nowMin = useNowMinutes()
+  const isToday = nowMin !== null && format(date, "yyyy-MM-dd") === format(new Date(), "yyyy-MM-dd")
+  // Today only: hide classes that started more than MISSED_AFTER_MIN minutes ago.
+  const visibleStops =
+    isToday && nowMin !== null
+      ? stops.filter((stop) => !hasMissed(format(stop.start, "HH:mm"), nowMin))
+      : stops
+
   const userPos = useUserPosition()
-  const firstBuilding = stops[0] ? lookupBuilding(stops[0].event.data?.building ?? "") : null
+  const firstBuilding = visibleStops[0] ? lookupBuilding(visibleStops[0].event.data?.building ?? "") : null
   const toFirst = userPos && firstBuilding ? walkMinutesBetween(userPos, firstBuilding) : null
 
-  if (stops.length === 0) {
+  if (visibleStops.length === 0) {
     return (
       <div className="flex flex-col items-center gap-1 border-t border-border px-4 py-12 text-center">
-        <p className="text-base font-semibold">No classes</p>
-        <p className="text-sm text-muted-foreground">Nothing scheduled for this day.</p>
+        <p className="text-base font-semibold">{isToday ? "Nothing left today" : "No classes"}</p>
+        <p className="text-sm text-muted-foreground">
+          {isToday ? "All of today's classes have started." : "Nothing scheduled for this day."}
+        </p>
       </div>
     )
   }
@@ -240,12 +252,12 @@ function DayList({
       {toFirst !== null && (
         <p className="flex items-center gap-1.5 border-t border-border px-4 pt-3 text-xs font-medium text-muted-foreground">
           <PersonStanding className="size-3.5" />
-          {toFirst} min walk from your location to {stops[0].event.title}
+          {toFirst} min walk from your location to {visibleStops[0].event.title}
         </p>
       )}
       <ul className="flex flex-col border-t border-border px-2 sm:px-3">
-      {stops.map((stop, i) => {
-        const leg = legTo(stop, stops[i + 1])
+      {visibleStops.map((stop, i) => {
+        const leg = legTo(stop, visibleStops[i + 1])
         const { icon: Icon, avatar, meta } = LEG_STYLES[leg.kind]
         const RowIcon = stop.event.allDay ? CalendarDays : Icon
         const rowAvatar = stop.event.allDay
