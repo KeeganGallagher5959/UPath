@@ -385,6 +385,7 @@ export function RouteMap({
       <div
         ref={container}
         className="absolute inset-0"
+        style={{ position: "absolute" }}
         role="img"
         aria-label="Campus map showing your location and the route between today's classes"
       />
