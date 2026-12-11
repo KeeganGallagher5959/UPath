@@ -15,50 +15,11 @@ import {
 } from "lucide-react"
 import { cn } from "cn"
 
-import { Avatar, AvatarFallback } from "@/components/ui/avatar"
-import { Button } from "@/components/ui/button"
-import { Card } from "@/components/ui/card"
-import {
-    Dialog,
-    DialogContent,
-    DialogDescription,
-    DialogFooter,
-    DialogHeader,
-    DialogTitle,
-} from "@/components/ui/dialog"
-import { Separator } from "@/components/ui/separator"
-import { Switch } from "@/components/ui/switch"
-import { Input } from "@/components/ui/input"
-import { TRANSPORT, type TransportMode } from "@/lib"
-
-const THEME_OPTIONS = [
-    { value: "light", label: "Light", icon: Sun },
-    { value: "dark", label: "Dark", icon: Moon },
-    { value: "system", label: "System", icon: Monitor },
-] as const
-
-function SettingRow({
-    icon: Icon,
-    title,
-    description,
-    control,
-}: {
-    icon: React.ElementType
-    title: string
-    description: string
-    control: React.ReactNode
-}) {
+export default function Page() {
     return (
-        <div className='flex items-center gap-3 px-4 py-3.5 sm:px-5'>
-            <span className='flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground'>
-                <Icon className='size-5' />
-            </span>
-            <div className='min-w-0 flex-1'>
-                <p className='text-sm font-semibold'>{title}</p>
-                <p className='text-xs text-muted-foreground text-pretty'>{description}</p>
-            </div>
-            <div className='shrink-0'>{control}</div>
-        </div>
+        <RequireAuth>
+            <Settings />
+        </RequireAuth>
     )
 }
 
