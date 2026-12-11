@@ -72,8 +72,8 @@ async function geocode(location: string): Promise<{ lng: number; lat: number } |
  */
 async function eventsToStops(events: IcsEventLite[], signal: AbortSignal): Promise<Stop[]> {
   // Match the calendar's tint: an explicit COLOR name, else a colour picked by
-  // the event's index in the day's list. Compute before dropping locationless
-  // events so the index still lines up with the calendar's dots.
+  // the event's index in the day's list. The API already resolves this to the
+  // calendar's exact colour; the index fallback is only for older payloads.
   const colored = events.map((event, index) => ({
     event,
     color:
@@ -140,6 +140,15 @@ function localDay(date: Date) {
     String(date.getMonth() + 1).padStart(2, "0"),
     String(date.getDate()).padStart(2, "0"),
   ].join("-")
+}
+
+/**
+ * Leg styling. Today is graded: the leg to the next event is the focal point
+ * and later legs fade. Other days keep every leg at the same weight.
+ */
+function legStyle(index: number, isToday: boolean) {
+  if (!isToday) return { opacity: 1, width: 5 }
+  return { opacity: Math.max(0.3, 1 - index * 0.22), width: index === 0 ? 6 : 4.5 }
 }
 
 /**
@@ -288,7 +297,11 @@ export function RouteMap({
         type: "line",
         source: "route",
         layout: { "line-cap": "round", "line-join": "round" },
-        paint: { "line-color": "#ffffff", "line-width": 9, "line-opacity": 0.9 },
+        paint: {
+          "line-color": "#ffffff",
+          "line-width": ["+", ["get", "width"], 4] as maplibregl.ExpressionSpecification,
+          "line-opacity": ["*", ["get", "opacity"], 0.9] as maplibregl.ExpressionSpecification,
+        },
       })
 
       map.addLayer({
@@ -296,7 +309,11 @@ export function RouteMap({
         type: "line",
         source: "route",
         layout: { "line-cap": "round", "line-join": "round" },
-        paint: { "line-color": ["get", "color"] as maplibregl.ExpressionSpecification, "line-width": 5 },
+        paint: {
+          "line-color": ["get", "color"] as maplibregl.ExpressionSpecification,
+          "line-width": ["get", "width"] as maplibregl.ExpressionSpecification,
+          "line-opacity": ["get", "opacity"] as maplibregl.ExpressionSpecification,
+        },
       })
 
       setStyleReady(true)
@@ -387,14 +404,19 @@ export function RouteMap({
       .then(({ coordinates, duration_s, legs }) => {
         if (cancelled) return
         routeLineRef.current = coordinates
-        // One line feature per leg, coloured by the event it leads to.
+        // One line feature per leg, coloured by the event it leads to. Today's
+        // first leg is the focal point; later legs fade out. Features paint in
+        // array order (last = top), so emit legs last-to-first: the first
+        // event's route always stays on top where legs overlap.
         source?.setData({
           type: "FeatureCollection",
-          features: legSlices(coordinates, stops).map((slice) => ({
-            type: "Feature",
-            properties: { color: slice.color },
-            geometry: { type: "LineString", coordinates: slice.coordinates },
-          })),
+          features: legSlices(coordinates, stops)
+            .map((slice, index): GeoJSON.Feature<GeoJSON.LineString> => ({
+              type: "Feature",
+              properties: { color: slice.color, ...legStyle(index, isToday) },
+              geometry: { type: "LineString", coordinates: slice.coordinates },
+            }))
+            .reverse(),
         })
         setMinutes({ key, value: Math.max(1, Math.round(duration_s / 60)) })
 
@@ -408,6 +430,8 @@ export function RouteMap({
           el.className =
             "whitespace-nowrap rounded-full bg-card/95 px-2 py-0.5 text-[11px] font-semibold text-foreground shadow backdrop-blur"
           el.style.borderLeft = `3px solid ${b.color ?? "#3b82f6"}`
+          // Later legs fade with their line so the next leg stays the focus.
+          el.style.opacity = String(legStyle(i, isToday).opacity)
           el.textContent = `${leg.minutes} min`
           const marker = new maplibregl.Marker({ element: el, anchor: "center" })
             .setLngLat([(a.lng + b.lng) / 2, (a.lat + b.lat) / 2])
@@ -422,7 +446,7 @@ export function RouteMap({
     return () => {
       cancelled = true
     }
-  }, [stops, classStops, styleReady, mode])
+  }, [stops, classStops, styleReady, mode, isToday])
 
   const routeKey = `${mode}:${stops.map((s) => `${s.lng},${s.lat}`).join(";")}`
   const total = minutes?.key === routeKey ? minutes.value : null
