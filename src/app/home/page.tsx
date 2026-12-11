@@ -233,12 +233,6 @@ export default function Home() {
                         onEventsChanged={() => setMapRevision((revision) => revision + 1)}
                         className="lg:self-start"
                     />
-                    <div className='flex min-h-60 flex-1 flex-col lg:block'>
-                        <DayCalendar
-                            scheduleId={calendars[active]?.id}
-                            calendarName={activeName}
-                        />
-                    </div>
                 </div>
             </main>
 
