@@ -6,7 +6,6 @@ import { useTheme } from "next-themes"
 import {
     Accessibility,
     ArrowLeft,
-    Bell,
     CalendarArrowUp,
     LogOut,
     Monitor,
@@ -83,8 +82,6 @@ export default function Settings() {
     const [email, setEmail] = React.useState("");
     const [accountStatus, setAccountStatus] = React.useState<"idle" | "signingOut" | "deleting" | "error">("idle");
     const [deleteOpen, setDeleteOpen] = React.useState(false);
-    const [notifications, setNotifications] = React.useState(true);
-    const [alerts, setAlerts] = React.useState(true);
     const [transport, setTransport] = React.useState<TransportMode>("foot");
     const [accessibility, setAccessibility] = React.useState(false);
     const [status, setStatus] = React.useState<"loading" | "idle" | "saving" | "saved" | "error">("loading");
@@ -111,8 +108,6 @@ export default function Settings() {
             setTheme(profile.theme);
             setTransport(profile.mode);
             setAccessibility(profile.access);
-            setNotifications(profile.push_notifications);
-            setAlerts(profile.class_alerts);
             setStatus("idle");
 
             const schedulesResponse = await fetch('/api/schedules');
@@ -131,8 +126,6 @@ export default function Settings() {
             theme: theme ?? "system",
             mode: transport,
             access: accessibility,
-            push_notifications: notifications,
-            class_alerts: alerts,
         };
 
         const response = await fetch('/api/profiles', {
@@ -337,42 +330,10 @@ export default function Settings() {
                 </Card>
             </section>
 
-            {/* Notifications & accessibility */}
+            {/* Accessibility */}
             <section className='flex flex-col gap-2'>
-                <h2 className='px-1 text-sm font-semibold text-muted-foreground'>Notifications</h2>
+                <h2 className='px-1 text-sm font-semibold text-muted-foreground'>Accessibility</h2>
                 <Card className='gap-0 divide-y divide-border p-0'>
-                    <SettingRow
-                        icon={Bell}
-                        title='Push notifications'
-                        description='Service changes and route disruptions.'
-                        control={
-                            isLoading ? (
-                                <Skeleton className='h-[18.4px] w-[32px] rounded-full' />
-                            ) : (
-                                <Switch
-                                    aria-label='Push notifications'
-                                    checked={notifications}
-                                    onCheckedChange={setNotifications}
-                                />
-                            )
-                        }
-                    />
-                    <SettingRow
-                        icon={Bell}
-                        title='Leave-for-class alerts'
-                        description='Remind me when it is time to leave.'
-                        control={
-                            isLoading ? (
-                                <Skeleton className='h-[18.4px] w-[32px] rounded-full' />
-                            ) : (
-                                <Switch
-                                    aria-label='Leave-for-class alerts'
-                                    checked={alerts}
-                                    onCheckedChange={setAlerts}
-                                />
-                            )
-                        }
-                    />
                     <SettingRow
                         icon={Accessibility}
                         title='Wheelchair-accessible routes'

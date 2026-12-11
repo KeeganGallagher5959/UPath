@@ -6,6 +6,7 @@ import "maplibre-gl/dist/maplibre-gl.css"
 import { cn } from "cn"
 import { TRANSPORT, type TransportMode } from "@/lib"
 import { lookupBuilding, normalizeName } from "@/lib/buildings"
+import { EVENT_COLOR_OPTIONS, getEventColor } from "@/lib/ics/eventColors"
 import { fetchRoute, hasMissed, inCampus, isNearLine, metersBetween } from "@/lib/routing"
 import { useNowMinutes } from "@/lib/use-now"
 
@@ -18,12 +19,16 @@ type Stop = {
   you?: boolean
   /** Class start time, "HH:MM" local. */
   startTime?: string
+  /** Destination event colour (hex). Tints the leg that leads to this stop. */
+  color?: string
 }
 
 type IcsEventLite = {
   name: string
   location: string
   startTime: string
+  /** ICS COLOR name, e.g. "dodgerblue". */
+  color?: string
 }
 
 const CAMPUS = { lng: -72.5255, lat: 42.3909 }
@@ -66,12 +71,22 @@ async function geocode(location: string): Promise<{ lng: number; lat: number } |
  * class, or at the user's live position when we have it.
  */
 async function eventsToStops(events: IcsEventLite[], signal: AbortSignal): Promise<Stop[]> {
-  const located = events
-    .filter((event) => event.location?.trim())
-    .sort((a, b) => (a.startTime ?? "").localeCompare(b.startTime ?? ""))
+  // Match the calendar's tint: an explicit COLOR name, else a colour picked by
+  // the event's index in the day's list. Compute before dropping locationless
+  // events so the index still lines up with the calendar's dots.
+  const colored = events.map((event, index) => ({
+    event,
+    color:
+      getEventColor(event.color)?.hex ??
+      EVENT_COLOR_OPTIONS[index % EVENT_COLOR_OPTIONS.length].hex,
+  }))
+
+  const located = colored
+    .filter(({ event }) => event.location?.trim())
+    .sort((a, b) => (a.event.startTime ?? "").localeCompare(b.event.startTime ?? ""))
 
   const stops: Stop[] = []
-  for (const event of located) {
+  for (const { event, color } of located) {
     if (signal.aborted) break
     const coords = lookupBuilding(event.location) ?? (await geocode(event.location))
     if (!coords) continue
@@ -82,9 +97,41 @@ async function eventsToStops(events: IcsEventLite[], signal: AbortSignal): Promi
       lng: coords.lng,
       lat: coords.lat,
       startTime: event.startTime,
+      color,
     })
   }
   return stops
+}
+
+/**
+ * Split the route line into one slice per leg so each can take the colour of
+ * the event it leads to (leg i runs stops[i] → stops[i+1], the destination
+ * event being stops[i+1]). ORS passes through every waypoint, so snapping each
+ * stop to its nearest line vertex recovers the per-leg geometry.
+ */
+function legSlices(coords: [number, number][], stops: Stop[]) {
+  const nearest = (stop: Stop) => {
+    let best = 0
+    let bestD = Infinity
+    for (let i = 0; i < coords.length; i++) {
+      const d = (coords[i][0] - stop.lng) ** 2 + (coords[i][1] - stop.lat) ** 2
+      if (d < bestD) {
+        bestD = d
+        best = i
+      }
+    }
+    return best
+  }
+  const at = stops.map(nearest)
+  const slices: { coordinates: [number, number][]; color: string }[] = []
+  for (let i = 0; i < stops.length - 1; i++) {
+    const from = at[i]
+    const to = Math.max(at[i + 1], from + 1)
+    if (coords[to]) {
+      slices.push({ coordinates: coords.slice(from, to + 1), color: stops[i + 1].color ?? "#3b82f6" })
+    }
+  }
+  return slices
 }
 
 function localDay(date: Date) {
@@ -233,11 +280,7 @@ export function RouteMap({
     map.on("load", () => {
       map.addSource("route", {
         type: "geojson",
-        data: {
-          type: "Feature",
-          properties: {},
-          geometry: { type: "LineString", coordinates: [] },
-        },
+        data: { type: "FeatureCollection", features: [] },
       })
 
       map.addLayer({
@@ -253,7 +296,7 @@ export function RouteMap({
         type: "line",
         source: "route",
         layout: { "line-cap": "round", "line-join": "round" },
-        paint: { "line-color": "#3b82f6", "line-width": 5 },
+        paint: { "line-color": ["get", "color"] as maplibregl.ExpressionSpecification, "line-width": 5 },
       })
 
       setStyleReady(true)
@@ -284,7 +327,7 @@ export function RouteMap({
     const source = map.getSource("route") as maplibregl.GeoJSONSource | undefined
     const clearLine = () => {
       routeLineRef.current = []
-      source?.setData({ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: [] } })
+      source?.setData({ type: "FeatureCollection", features: [] })
     }
 
     for (const marker of markersRef.current) marker.remove()
@@ -344,7 +387,15 @@ export function RouteMap({
       .then(({ coordinates, duration_s, legs }) => {
         if (cancelled) return
         routeLineRef.current = coordinates
-        source?.setData({ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates } })
+        // One line feature per leg, coloured by the event it leads to.
+        source?.setData({
+          type: "FeatureCollection",
+          features: legSlices(coordinates, stops).map((slice) => ({
+            type: "Feature",
+            properties: { color: slice.color },
+            geometry: { type: "LineString", coordinates: slice.coordinates },
+          })),
+        })
         setMinutes({ key, value: Math.max(1, Math.round(duration_s / 60)) })
 
         // Travel time for each leg (in the selected mode), labelled at the leg's midpoint.
@@ -356,6 +407,7 @@ export function RouteMap({
           const el = document.createElement("div")
           el.className =
             "whitespace-nowrap rounded-full bg-card/95 px-2 py-0.5 text-[11px] font-semibold text-foreground shadow backdrop-blur"
+          el.style.borderLeft = `3px solid ${b.color ?? "#3b82f6"}`
           el.textContent = `${leg.minutes} min`
           const marker = new maplibregl.Marker({ element: el, anchor: "center" })
             .setLngLat([(a.lng + b.lng) / 2, (a.lat + b.lat) / 2])
