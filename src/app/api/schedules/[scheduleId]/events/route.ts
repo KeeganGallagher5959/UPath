@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { loadCalendar } from '@/lib/schedules/loadCalendar';
 import { deduplicateEvents, parseIcs, searchEvents } from '@/lib/ics/parseIcs';
+import { EVENT_COLOR_OPTIONS, getEventColor } from '@/lib/ics/eventColors';
 import { addEvent } from '@/lib/ics/editics';
 import { applyEdit } from '@/lib/schedules/applyEdit';
  
@@ -37,12 +38,23 @@ export async function GET(request: Request, { params }: Ctx) {
   const days = q.getAll('day');
   const date = q.get('date') ?? undefined;
  
-  const events = deduplicateEvents(searchEvents(result.calendar.events, {
+  // Colour every event up front: its explicit COLOR name, else the same
+  // index-based fallback the calendar uses (index in the full, undated list)
+  // so a dated query returns the colours the calendar shows.
+  const all = deduplicateEvents(result.calendar.events);
+  const fallbackColor = new Map(
+    all.map((event, index) => [event.id, EVENT_COLOR_OPTIONS[index % EVENT_COLOR_OPTIONS.length].name]),
+  );
+
+  const events = searchEvents(all, {
     query: q.get('q') ?? undefined,
     day: days.length > 0 ? days : undefined,
     onDate: date,
     startsAfter: q.get('after') ?? undefined,
     endsBefore: q.get('before') ?? undefined,
+  }).map((event) => ({
+    ...event,
+    color: getEventColor(event.color)?.name ?? fallbackColor.get(event.id) ?? EVENT_COLOR_OPTIONS[0].name,
   }));
  
   if (date) events.sort((a, b) => a.startTime.localeCompare(b.startTime));
