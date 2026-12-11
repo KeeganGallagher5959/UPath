@@ -64,30 +64,37 @@ export type Route = {
   distance_m: number;
   /** [lng, lat] pairs — drop straight into a GeoJSON LineString for the map. */
   coordinates: [number, number][];
+  /** One entry per stop-to-stop leg, in order. */
+  legs: { duration_s: number; distance_m: number }[];
 };
 
-/** Route between two points. Returns time, distance, and the line to draw. */
+/**
+ * Route through all `points`, in order, in one ORS request.
+ * Returns total time and distance, each leg's time and distance, and the line to draw.
+ * With `accessible`, walking routes use ORS's wheelchair profile.
+ */
 export async function route(
-  from: { lat: number; long: number },
-  to: { lat: number; long: number },
-  mode: string
+  points: { lat: number; long: number }[],
+  mode: string,
+  accessible = false
 ): Promise<Route> {
-  const profile = PROFILE[mode] ?? PROFILE.foot;
+  const isWalking = mode === "foot" || mode === "bus";
+  const profile = accessible && isWalking ? "wheelchair" : (PROFILE[mode] ?? PROFILE.foot);
   const res = await fetch(`${DIRECTIONS_URL}/${profile}/geojson`, {
     method: "POST",
     headers: { Authorization: apiKey(), "Content-Type": "application/json" },
-    body: JSON.stringify({
-      coordinates: [[from.long, from.lat], [to.long, to.lat]],
-    }),
+    body: JSON.stringify({ coordinates: points.map((p) => [p.long, p.lat]) }),
   });
   if (!res.ok) throw new Error(`Directions failed: ${res.status}`);
 
   const feature = (await res.json()).features?.[0];
   if (!feature) throw new Error("No route returned");
 
+  const segments: { duration?: number; distance?: number }[] = feature.properties.segments ?? [];
   return {
-    duration_s: feature.properties.summary.duration,
-    distance_m: feature.properties.summary.distance,
+    duration_s: feature.properties.summary.duration ?? 0,
+    distance_m: feature.properties.summary.distance ?? 0,
     coordinates: feature.geometry.coordinates,
+    legs: segments.map((s) => ({ duration_s: s.duration ?? 0, distance_m: s.distance ?? 0 })),
   };
 }

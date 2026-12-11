@@ -40,6 +40,9 @@ import type {
   EventCalendarOccurrence,
 } from "@/components/reui/event-calendar/event-calendar-types"
 import { deduplicateEvents, type IcsEvent } from "@/lib/ics/parseIcs"
+import { lookupBuilding, normalizeName, walkMinutesBetween } from "@/lib/buildings"
+import { fetchRoute, hasMissed, inCampus } from "@/lib/routing"
+import { useNowMinutes } from "@/lib/use-now"
 import { EVENT_COLOR_OPTIONS, getEventColor } from "@/lib/ics/eventColors"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -64,14 +67,6 @@ type Mode = "list" | "calendar"
 type CalendarView = "day" | "week" | "month"
 
 const INITIAL_DATE = new Date("1970-01-01T12:00:00")
-
-const WALK_FROM_ILC: Record<string, number> = {
-  ILC: 0,
-  "Morrill Science Center": 3,
-  "Worcester Dining Commons": 6,
-  LGRT: 8,
-  Isenberg: 9,
-}
 
 function makeDate(date: string, time: string) {
   const value = new Date(`${date}T${time}:00`)
@@ -195,20 +190,163 @@ const LEG_STYLES: Record<Leg["kind"], { icon: React.ElementType; avatar: string;
   last: { icon: Flag, avatar: "bg-muted text-muted-foreground", meta: "text-muted-foreground" },
 }
 
-function legTo(
-  from: EventCalendarOccurrence<ClassData>,
-  to: EventCalendarOccurrence<ClassData> | undefined
+/**
+ * The walk into `stop`: from the previous class, or — for the first stop — from the
+ * user's current location. Uses real routing time when available, else an estimate.
+ */
+function arrivalLeg(
+  prev: EventCalendarOccurrence<ClassData> | undefined,
+  stop: EventCalendarOccurrence<ClassData>,
+  actualWalk: number | undefined,
+  fromLocation: number | null
 ): Leg {
-  if (!to) return { kind: "last", label: "Last stop" }
-  const a = from.event.data?.building ?? ""
-  const b = to.event.data?.building ?? ""
+  if (!prev) {
+    // First stop: minutes from where the user is right now.
+    if (fromLocation === null) return { kind: "same", label: "" }
+    return { kind: "walk", label: `${fromLocation} min from your location` }
+  }
+
+  const a = prev.event.data?.building ?? ""
+  const b = stop.event.data?.building ?? ""
   if (a === b) return { kind: "same", label: "Same building" }
 
-  const walk = Math.max(3, Math.abs((WALK_FROM_ILC[a] ?? 5) - (WALK_FROM_ILC[b] ?? 5)) + 3)
-  const gap = Math.round((to.start.getTime() - from.end.getTime()) / 60_000)
+  const fromBuilding = lookupBuilding(a)
+  const toBuilding = lookupBuilding(b)
+  // Prefer the real walk time from routing; fall back to a straight-line estimate.
+  const estimate = fromBuilding && toBuilding ? walkMinutesBetween(fromBuilding, toBuilding) : 5
+  const walk = actualWalk ?? estimate
+  const gap = Math.round((stop.start.getTime() - prev.end.getTime()) / 60_000)
   if (gap < walk + 2) return { kind: "tight", label: `Tight connection · ${walk} min` }
   if (walk >= 10) return { kind: "bus", label: `Bus 30 · ${walk - 4} min` }
   return { kind: "walk", label: `${walk} min walk` }
+}
+
+// Unknown building name → coordinates via our server (same geocoding the map uses).
+const geocodeCache = new Map<string, { lng: number; lat: number } | null>()
+async function geocode(location: string): Promise<{ lng: number; lat: number } | null> {
+  const name = location.trim()
+  const key = normalizeName(name)
+  if (!key) return null
+  if (geocodeCache.has(key)) return geocodeCache.get(key) ?? null
+  const res = await fetch("/api/locations", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name }),
+  }).catch(() => null)
+  const loc = res?.ok ? (await res.json())?.location : null
+  const result = loc ? { lng: Number(loc.long), lat: Number(loc.lat) } : null
+  if (result || res?.status === 404) geocodeCache.set(key, result)
+  return result
+}
+
+/**
+ * Real walking minutes into each stop, keyed by the stop's key, plus the minutes
+ * from the user's location into the first stop. Routes the day through the server
+ * (ORS), starting at the user's live position when it's on campus. Everything is
+ * empty/missing when coordinates can't be resolved or routing fails, so the caller
+ * falls back to estimates.
+ */
+function useRouteLegs(
+  stops: EventCalendarOccurrence<ClassData>[],
+  userPos: { lng: number; lat: number } | null,
+) {
+  // Only re-route when the stops (key + building) or the user's position change.
+  const signature = React.useMemo(() => {
+    const here = userPos && inCampus(userPos) ? `${userPos.lng.toFixed(3)},${userPos.lat.toFixed(3)}` : ""
+    const list = stops.map((s) => `${s.key}:${s.event.data?.building ?? ""}`).join("|")
+    return `${here}#${list}`
+  }, [stops, userPos])
+  // Result is tagged with the signature it was computed for, so a stale map from a
+  // previous day/position never leaks in — the returned value is empty until it matches.
+  const [resolved, setResolved] = React.useState<{
+    signature: string
+    byStop: Map<string, number>
+    fromLocation: number | null
+  }>(() => ({ signature: "", byStop: new Map(), fromLocation: null }))
+
+  React.useEffect(() => {
+    let cancelled = false
+    const run = async () => {
+      // Resolve every stop: known building first, otherwise geocode (like the map).
+      const stopCoords: { lng: number; lat: number }[] = []
+      for (const s of stops) {
+        const coords = lookupBuilding(s.event.data?.building ?? "") ?? (await geocode(s.event.data?.building ?? ""))
+        if (!coords) return
+        stopCoords.push(coords)
+      }
+      if (stopCoords.length < 1 || stopCoords.length > 20) return
+
+      const includeUser = Boolean(userPos && inCampus(userPos))
+      if (stopCoords.length === 1 && !includeUser) return
+
+      const points = includeUser ? [userPos as { lng: number; lat: number }, ...stopCoords] : stopCoords
+      if (points.length < 2) return
+
+      const { legs } = await fetchRoute(points, "foot")
+      if (cancelled) return
+
+      const byStop = new Map<string, number>()
+      let fromLocation: number | null = null
+      if (includeUser) {
+        // legs[0] = user → first stop; legs[i] = stop[i-1] → stop[i].
+        fromLocation = legs[0]?.minutes ?? null
+        if (fromLocation !== null) byStop.set(stops[0].key, fromLocation)
+        for (let i = 1; i < stops.length; i++) {
+          const leg = legs[i]
+          if (leg) byStop.set(stops[i].key, leg.minutes)
+        }
+      } else {
+        // legs[i-1] = stop[i-1] → stop[i].
+        for (let i = 1; i < stops.length; i++) {
+          const leg = legs[i - 1]
+          if (leg) byStop.set(stops[i].key, leg.minutes)
+        }
+      }
+      setResolved({ signature, byStop, fromLocation })
+    }
+    run().catch(() => {
+      if (!cancelled) setResolved({ signature, byStop: new Map(), fromLocation: null })
+    })
+    return () => {
+      cancelled = true
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [signature])
+
+  return resolved.signature === signature
+    ? resolved
+    : { byStop: new Map<string, number>(), fromLocation: null }
+}
+
+/**
+ * The user's position, read once. Only reads if geolocation was already granted
+ * (e.g. by the map), so opening the calendar never triggers a permission prompt.
+ */
+function useUserPosition() {
+  const [pos, setPos] = React.useState<{ lng: number; lat: number } | null>(null)
+  useEffect(() => {
+    if (typeof navigator === "undefined" || !navigator.geolocation) return
+    const permissions = navigator.permissions
+    if (!permissions) return
+    let active = true
+    permissions
+      .query({ name: "geolocation" as PermissionName })
+      .then((status) => {
+        if (!active || status.state !== "granted") return
+        navigator.geolocation.getCurrentPosition(
+          (p) => {
+            if (active) setPos({ lng: p.coords.longitude, lat: p.coords.latitude })
+          },
+          () => {},
+          { maximumAge: 120_000, timeout: 8_000 },
+        )
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [])
+  return pos
 }
 
 function DayList({
@@ -229,19 +367,42 @@ function DayList({
     (a, b) => a.start.getTime() - b.start.getTime(),
   )
 
-  if (stops.length === 0) {
+  const nowMin = useNowMinutes()
+  const isToday = nowMin !== null && format(date, "yyyy-MM-dd") === format(new Date(), "yyyy-MM-dd")
+  // Today only: hide classes that started more than MISSED_AFTER_MIN minutes ago.
+  const visibleStops =
+    isToday && nowMin !== null
+      ? stops.filter((stop) => !hasMissed(format(stop.start, "HH:mm"), nowMin))
+      : stops
+
+  const userPos = useUserPosition()
+  const firstBuilding = visibleStops[0] ? lookupBuilding(visibleStops[0].event.data?.building ?? "") : null
+  // Estimate shown only until the real route (which includes the user's position) lands.
+  const fromLocationEstimate = userPos && firstBuilding ? walkMinutesBetween(userPos, firstBuilding) : null
+  const routeLegs = useRouteLegs(visibleStops, userPos)
+
+  if (visibleStops.length === 0) {
     return (
       <div className="flex flex-col items-center gap-1 border-t border-border px-4 py-12 text-center">
-        <p className="text-base font-semibold">No classes</p>
-        <p className="text-sm text-muted-foreground">Nothing scheduled for this day.</p>
+        <p className="text-base font-semibold">{isToday ? "Nothing left today" : "No classes"}</p>
+        <p className="text-sm text-muted-foreground">
+          {isToday ? "All of today's classes have started." : "Nothing scheduled for this day."}
+        </p>
       </div>
     )
   }
 
   return (
-    <ul className="flex flex-col border-t border-border px-2 sm:px-3">
-      {stops.map((stop, i) => {
-        const leg = legTo(stop, stops[i + 1])
+    <>
+      <ul className="flex flex-col border-t border-border px-2 sm:px-3">
+      {visibleStops.map((stop, i) => {
+        const prev = visibleStops[i - 1]
+        const leg = arrivalLeg(
+          prev,
+          stop,
+          routeLegs.byStop.get(stop.key),
+          i === 0 ? (routeLegs.fromLocation ?? fromLocationEstimate) : null,
+        )
         const { icon: Icon, avatar, meta } = LEG_STYLES[leg.kind]
         const RowIcon = stop.event.allDay ? CalendarDays : Icon
         const rowAvatar = stop.event.allDay
@@ -275,7 +436,7 @@ function DayList({
               <span className="text-sm font-semibold tabular-nums">
                 {stop.event.allDay ? "All day" : format(stop.start, "h:mm a")}
               </span>
-              {!stop.event.allDay && (
+              {!stop.event.allDay && leg.label && (
                 <span className={cn("text-xs font-medium", meta)}>{leg.label}</span>
               )}
             </div>
@@ -291,7 +452,8 @@ function DayList({
           </li>
         )
       })}
-    </ul>
+      </ul>
+    </>
   )
 }
 
@@ -382,10 +544,15 @@ function CalendarViewMenu({
 export function DayCalendar({
   scheduleId,
   calendarName,
+  onDateChange,
+  onEventsChanged,
   className,
 }: {
   scheduleId?: string
   calendarName: string
+  onDateChange?: (date: Date) => void
+  /** Called after an event is added, edited, or deleted. */
+  onEventsChanged?: () => void
   className?: string
 }) {
   const [events, setEvents] = useState<CalendarEvent<ClassData>[]>([])
@@ -518,6 +685,7 @@ export function DayCalendar({
       const result = await response.json().catch(() => null)
       if (!response.ok) throw new Error(result?.error || "Failed to add event.")
       await loadEvents()
+      onEventsChanged?.()
       setCreating(false)
       setForm(null)
     } catch (createError) {
@@ -574,6 +742,7 @@ export function DayCalendar({
       const result = await response.json()
       if (!response.ok) throw new Error(result.error || "Failed to save event.")
       await loadEvents()
+      onEventsChanged?.()
       setEditing(null)
       setForm(null)
       setEditScope(null)
@@ -621,6 +790,7 @@ export function DayCalendar({
       const result = await response.json()
       if (!response.ok) throw new Error(result.error || "Failed to delete event.")
       await loadEvents()
+      onEventsChanged?.()
       setEditing(null)
       setForm(null)
       setEditScope(null)
@@ -651,23 +821,8 @@ export function DayCalendar({
         onEventClick={(occurrence) => setSelectedEvent(occurrence)}
         interactions={{ drag: false, resize: false, selectSlot: false }}
         renderEvent={renderChip}
-        eventTooltip={{ side: "top", delay: 250 }}
-        renderEventTooltip={({ label, occurrence }) => (
-          <div className="flex max-w-64 flex-col gap-1 whitespace-normal break-words">
-            {label && <p className="font-semibold">{label}</p>}
-            {occurrence.event.data?.location && (
-              <p className="text-xs text-muted-foreground">
-                {occurrence.event.data.location}
-              </p>
-            )}
-          </div>
-        )}
-        classNames={{ eventTooltip: "max-w-64 whitespace-normal" }}
-        className={cn(
-          "min-h-0 w-full flex-1",
-          mode !== "list" && "lg:h-[32rem] lg:flex-none",
-          mode === "calendar" && calendarView === "week" && "[--ec-event-min-h:2rem]",
-        )}
+        onDateChange={onDateChange}
+        className={cn("w-full", mode === "calendar" && "h-[32rem]")}
       >
         <InitializeToday />
         <SyncCalendarView view={mode === "list" ? "day" : calendarView} />
