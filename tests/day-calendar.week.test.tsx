@@ -2,7 +2,7 @@
 
 import React from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import "@testing-library/jest-dom";
+import "@testing-library/jest-dom/jest-globals";
 import { jest, describe, expect, it, beforeEach } from "@jest/globals";
 
 import { DayCalendar } from "@/app/home/components/day-calendar";
@@ -10,7 +10,7 @@ import { DayCalendar } from "@/app/home/components/day-calendar";
 const setView = jest.fn();
 const goTo = jest.fn();
 const today = jest.fn();
-const mockDropdownOnValueChange = jest.fn();
+const mockDropdownOnValueChange = jest.fn<(value: string) => void>();
 
 jest.mock("@/components/reui/event-calendar/event-calendar", () => ({
   EventCalendar: ({
