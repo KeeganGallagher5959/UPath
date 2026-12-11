@@ -65,11 +65,42 @@ export async function PUT(request: Request, { params }: Ctx) {
   return NextResponse.json({ event });
 }
  
-// DELETE /api/schedules/:scheduleId/events/:eventId -> removes the event from the .ics file
-export async function DELETE(_request: Request, { params }: Ctx) {
+// DELETE /api/schedules/:scheduleId/events/:eventId -> removes an occurrence or recurring series
+export async function DELETE(request: Request, { params }: Ctx) {
   const { scheduleId, eventId } = await params;
  
-  const done = await applyEdit(scheduleId, (text) => deleteEvent(text, eventId));
+  const body = request.body === null
+    ? null
+    : await request.json().catch(() => undefined);
+  if (body === undefined) {
+    return NextResponse.json({ error: "Send valid JSON for the delete scope" }, { status: 400 });
+  }
+  if (body !== null && (typeof body !== "object" || Array.isArray(body))) {
+    return NextResponse.json({ error: "Send the delete scope as a JSON object" }, { status: 400 });
+  }
+  const options = body as { scope?: unknown; occurrenceDate?: unknown } | null;
+  if (
+    options?.scope !== undefined &&
+    options.scope !== "occurrence" &&
+    options.scope !== "series"
+  ) {
+    return NextResponse.json(
+      { error: "Choose whether to delete this occurrence or the entire series." },
+      { status: 400 },
+    );
+  }
+  if (options?.occurrenceDate !== undefined && typeof options.occurrenceDate !== "string") {
+    return NextResponse.json({ error: "Choose a valid occurrence date." }, { status: 400 });
+  }
+
+  const done = await applyEdit(scheduleId, (text) =>
+    deleteEvent(text, eventId, {
+      ...(options?.scope ? { scope: options.scope } : {}),
+      ...(typeof options?.occurrenceDate === "string"
+        ? { occurrenceDate: options.occurrenceDate }
+        : {}),
+    }),
+  );
   if ('response' in done) return done.response;
  
   return NextResponse.json({ success: true });

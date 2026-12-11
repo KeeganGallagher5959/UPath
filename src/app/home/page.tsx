@@ -191,7 +191,7 @@ export default function Home() {
     const activeName = calendars[active]?.name ?? "Calendar";
 
     return (
-        <div className='flex min-h-svh flex-col bg-background'>
+        <div className='flex h-svh flex-col bg-background lg:h-auto lg:min-h-svh'>
             <header className='flex items-center justify-between gap-3 px-5 pt-5 pb-3 sm:px-8'>
                 <BrandLockup markClassName='size-8' textClassName='text-base sm:text-lg' />
                 <Button
@@ -206,7 +206,7 @@ export default function Home() {
                 <input ref={fileInputRef} type="file" accept=".ics,text/calendar" onChange={handleFileChange} className="hidden" aria-label="Choose an ICS calendar file" />
             </header>
 
-            <main className='mx-auto flex w-full max-w-5xl flex-1 flex-col gap-4 px-5 pb-4 sm:px-8'>
+            <main className='mx-auto flex min-h-0 w-full max-w-5xl flex-1 flex-col gap-4 px-5 pb-4 sm:px-8'>
                 <CalendarTabs
                     calendars={calendars}
                     active={active}
@@ -217,7 +217,7 @@ export default function Home() {
                     onDelete={deleteCalendar}
                 />
 
-                <div className='grid flex-1 gap-4 lg:grid-cols-2'>
+                <div className='flex min-h-0 flex-1 flex-col gap-4 lg:grid lg:grid-cols-2'>
                     <RouteMap
                         scheduleId={calendars[active]?.id}
                         date={calendarDate}
@@ -233,6 +233,12 @@ export default function Home() {
                         onEventsChanged={() => setMapRevision((revision) => revision + 1)}
                         className="lg:self-start"
                     />
+                    <div className='flex min-h-60 flex-1 flex-col lg:block'>
+                        <DayCalendar
+                            scheduleId={calendars[active]?.id}
+                            calendarName={activeName}
+                        />
+                    </div>
                 </div>
             </main>
 

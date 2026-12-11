@@ -309,7 +309,7 @@ export default function Settings() {
             <section className='flex flex-col gap-2'>
                 <h2 className='px-1 text-sm font-semibold text-muted-foreground'>Transport</h2>
                 <Card className='p-4 sm:p-5'>
-                    <div className='grid grid-cols-2 gap-2' aria-busy={isLoading}>
+                    <div className='grid grid-cols-1 gap-2 sm:grid-cols-2' aria-busy={isLoading}>
                         {isLoading && TRANSPORT.map(({ value }) => (
                             <Skeleton key={value} className='h-14' />
                         ))}
@@ -340,7 +340,7 @@ export default function Settings() {
             {/* Notifications & accessibility */}
             <section className='flex flex-col gap-2'>
                 <h2 className='px-1 text-sm font-semibold text-muted-foreground'>Notifications</h2>
-                <Card className='divide-y divide-border p-0'>
+                <Card className='gap-0 divide-y divide-border p-0'>
                     <SettingRow
                         icon={Bell}
                         title='Push notifications'
@@ -400,7 +400,7 @@ export default function Settings() {
                     className='h-12 w-full rounded-xl bg-primary text-lg font-semibold text-primary-foreground hover:bg-primary/90'>
                     {status === "saving" ? "Saving..." : "Save"}
                 </Button>
-                <p role='status' className='text-center text-sm text-muted-foreground'>
+                <p role='status' className='text-center text-sm text-muted-foreground empty:sr-only'>
                     {status === "saved" && "Settings saved."}
                     {status === "error" && "Something went wrong. Please try again."}
                 </p>
@@ -409,7 +409,7 @@ export default function Settings() {
             {/* Calendars */}
             <section className='flex flex-col gap-2'>
                 <h2 className='px-1 text-sm font-semibold text-muted-foreground'>Calendars</h2>
-                <Card className='p-0'>
+                <Card className='gap-0 p-0'>
                     {calendars.map((calendar, index) => (
                         <React.Fragment key={calendar.id}>
                             {index > 0 && <Separator />}
@@ -454,7 +454,7 @@ export default function Settings() {
             {/* Account */}
             <section className='flex flex-col gap-2'>
                 <h2 className='px-1 text-sm font-semibold text-muted-foreground'>Account</h2>
-                <Card className='divide-y divide-border p-0'>
+                <Card className='gap-0 divide-y divide-border p-0'>
                     <SettingRow
                         icon={LogOut}
                         title='Sign out'

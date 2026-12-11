@@ -24,15 +24,25 @@ export function CalendarImport({ onSubmit }: { onSubmit: (name: string) => void 
   const fileInputRef = useRef<HTMLInputElement>(null)
   const inFlightRef = useRef(false)
   const [open, setOpen] = useState(false)
+  const [creating, setCreating] = useState(false)
   const [name, setName] = useState("Fall 2026")
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
   const [isUploading, setIsUploading] = useState(false)
+  const [isCreating, setIsCreating] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [schedule, setSchedule] = useState<Schedule | null>(null)
 
   const selectFile = () => {
     setError(null)
+    setCreating(false)
     fileInputRef.current?.click()
+  }
+
+  const startManualCreation = () => {
+    setError(null)
+    setCreating(true)
+    setName("My Calendar")
+    setOpen(true)
   }
 
   const handleFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -53,78 +63,110 @@ export function CalendarImport({ onSubmit }: { onSubmit: (name: string) => void 
   const commit = async () => {
     if (inFlightRef.current) return
     const trimmed = name.trim() || "My Calendar"
-    if (!selectedFile) {
+    if (!creating && !selectedFile) {
       setError("Choose an .ics file before submitting.")
       return
     }
 
     inFlightRef.current = true
-    setIsUploading(true)
+    setIsUploading(!creating)
+    setIsCreating(creating)
     setError(null)
 
     const controller = new AbortController()
     const timeout = window.setTimeout(() => controller.abort(), 30_000)
 
     try {
-      const form = new FormData()
-      form.append("file", selectedFile)
-      form.append("name", trimmed)
-
-      const response = await fetch("/api/schedules/upload", {
-        method: "POST",
-        body: form,
-        signal: controller.signal,
-      })
+      let response: Response
+      if (creating) {
+        response = await fetch("/api/schedules", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ name: trimmed }),
+            signal: controller.signal,
+          })
+      } else {
+        if (!selectedFile) {
+          throw new Error("Choose an .ics file before submitting.")
+        }
+        const form = new FormData()
+        form.append("file", selectedFile)
+        form.append("name", trimmed)
+        response = await fetch("/api/schedules/upload", {
+          method: "POST",
+          body: form,
+          signal: controller.signal,
+        })
+      }
       const result = await response.json()
 
       if (!response.ok) {
-        throw new Error(result.error || "Failed to upload calendar.")
+        throw new Error(
+          result.error ||
+            (creating ? "Failed to create calendar." : "Failed to upload calendar."),
+        )
       }
 
-      const uploaded: Schedule = {
+      const saved: Schedule = {
         id: result.schedule?.id,
         name: result.schedule?.name || trimmed,
       }
 
-      if (schedule && schedule.id !== uploaded.id) {
+      if (!creating && schedule && schedule.id !== saved.id) {
         void fetch(`/api/schedules/${encodeURIComponent(schedule.id)}`, { method: "DELETE" })
       }
 
       setName(trimmed)
       setSelectedFile(null)
       setOpen(false)
-      setSchedule(uploaded)
+      setSchedule(saved)
     } catch (uploadError) {
       setError(
         uploadError instanceof DOMException && uploadError.name === "AbortError"
-          ? "Upload timed out. Please try again."
+          ? `${creating ? "Creation" : "Upload"} timed out. Please try again.`
           : uploadError instanceof Error
             ? uploadError.message
-            : "Failed to upload calendar.",
+            : creating
+              ? "Failed to create calendar."
+              : "Failed to upload calendar.",
       )
     } finally {
       window.clearTimeout(timeout)
       inFlightRef.current = false
       setIsUploading(false)
+      setIsCreating(false)
     }
   }
 
   return (
     <div className="flex flex-col gap-6">
       <h1 className="text-center text-2xl font-bold tracking-tight text-balance sm:text-3xl">
-        Import your calendar to create routes
+        {schedule ? "Your calendar" : "Add your calendar to get started"}
       </h1>
 
-      <Button
-        type="button"
-        variant="outline"
-        onClick={selectFile}
-        disabled={isUploading}
-        className="mx-auto h-12 w-full max-w-[16rem] gap-2 rounded-xl border-border text-base font-semibold text-primary"
-      >
-        <CalendarArrowUp className="size-5" />
-        {isUploading ? "Uploading..." : schedule ? "Replace .ics" : "Import .ics"}
-      </Button>
+      <div className="flex flex-col gap-3">
+        <Button
+          type="button"
+          variant="outline"
+          onClick={selectFile}
+          disabled={isUploading || isCreating}
+          className="mx-auto h-12 w-full max-w-[20rem] gap-2 rounded-xl border-border text-base font-semibold text-primary"
+        >
+          <CalendarArrowUp className="size-5" />
+          {isUploading ? "Uploading..." : schedule ? "Replace .ics" : "Import .ics"}
+        </Button>
+        {!schedule && (
+          <Button
+            type="button"
+            variant="outline"
+            onClick={startManualCreation}
+            disabled={isUploading || isCreating}
+            className="mx-auto h-12 w-full max-w-[20rem] rounded-xl text-base font-semibold"
+          >
+            Create a calendar manually
+          </Button>
+        )}
+      </div>
       <input
         ref={fileInputRef}
         type="file"
@@ -138,21 +180,23 @@ export function CalendarImport({ onSubmit }: { onSubmit: (name: string) => void 
 
       <DayCalendar scheduleId={schedule?.id} calendarName={schedule?.name ?? "Calendar"} />
 
-      <Button
-        type="button"
-        onClick={() =>
-          schedule ? onSubmit(schedule.name) : selectedFile ? setOpen(true) : selectFile()
-        }
-        disabled={isUploading}
-        className="h-12 w-full rounded-xl bg-primary text-lg font-semibold text-primary-foreground hover:bg-primary/90"
-      >
-        {schedule ? "Continue" : "Submit"}
-      </Button>
+      {schedule && (
+        <Button
+          type="button"
+          onClick={() => onSubmit(schedule.name)}
+          disabled={isUploading || isCreating}
+          className="h-12 w-full rounded-xl bg-primary text-lg font-semibold text-primary-foreground hover:bg-primary/90"
+        >
+          Continue
+        </Button>
+      )}
 
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="gap-5">
           <DialogHeader>
-            <DialogTitle className="text-xl font-bold">Name Your Calendar</DialogTitle>
+            <DialogTitle className="text-xl font-bold">
+              {creating ? "Create a calendar" : "Name Your Calendar"}
+            </DialogTitle>
           </DialogHeader>
 
           <Input
@@ -165,14 +209,19 @@ export function CalendarImport({ onSubmit }: { onSubmit: (name: string) => void 
             aria-label="Calendar name"
             className="h-12 rounded-xl text-base"
           />
+          {creating && (
+            <p className="text-sm text-muted-foreground">
+              You can add events to your calendar after it’s created.
+            </p>
+          )}
 
           <Button
             type="button"
             onClick={() => void commit()}
-            disabled={isUploading}
+            disabled={isUploading || isCreating || !name.trim()}
             className="h-12 w-full rounded-xl bg-primary text-lg font-semibold text-primary-foreground hover:bg-primary/90"
           >
-            {isUploading ? "Uploading..." : "Submit"}
+            {isCreating ? "Creating..." : isUploading ? "Uploading..." : creating ? "Create calendar" : "Import calendar"}
           </Button>
         </DialogContent>
       </Dialog>

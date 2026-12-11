@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, jest } from "@jest/globals";
 import { GET, PUT, DELETE } from "@/app/api/schedules/[scheduleId]/events/[eventId]/route";
 import { mockSupabase, user } from "./mockDb";
+import { getOccurrences, parseIcs } from "@/lib/ics/parseIcs";
 
 jest.mock("@/lib/supabase/server", () => ({ createClient: jest.fn() }));
 afterEach(() => {
@@ -155,6 +156,25 @@ describe("DELETE event", () => {
     const text = (updateMock.mock.calls[0][0] as { ics: string }).ics;
     expect(text).not.toContain("COMPSCI 250-02 LEC");
     expect(text).toContain("COMPSCI 320-01 LEC");
+  });
+
+  it("deletes only the requested recurring occurrence", async () => {
+    const { updateMock } = mockSupabase(user, { select: row, update: saved });
+    const res = await DELETE(
+      req(
+        "DELETE",
+        JSON.stringify({ scope: "occurrence", occurrenceDate: "2026-09-11T10:10" }),
+      ),
+      ctx("a@upath"),
+    );
+
+    expect(res.status).toBe(200);
+    const text = (updateMock.mock.calls[0][0] as { ics: string }).ics;
+    const series = parseIcs(text).events.find((event) => event.id === "a@upath");
+    expect(series).toBeDefined();
+    if (!series) return;
+    expect(getOccurrences(series, "2026-09-11", "2026-09-11")).toEqual([]);
+    expect(getOccurrences(series, "2026-09-14", "2026-09-14")).toEqual(["2026-09-14"]);
   });
 
   it("returns 404 and saves nothing for an unknown event", async () => {
