@@ -10,8 +10,6 @@ const settings = {
     theme: "dark",
     mode: "bus",
     access: false,
-    push_notifications: false,
-    class_alerts: true,
 };
 
 // Mocks the supabase.from("profiles").update().eq().select().single() chain
