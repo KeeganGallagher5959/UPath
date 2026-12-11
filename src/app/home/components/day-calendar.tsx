@@ -81,10 +81,10 @@ function buildEvents(events: IcsEvent[]): CalendarEvent<ClassData>[] {
     const end = makeDate(event.startDate, event.endTime)
     const safeEnd = event.allDay
       ? new Date(
-          start.getFullYear(),
-          start.getMonth(),
-          start.getDate() + Math.max(1, Math.ceil(event.durationMinutes / 1440)),
-        )
+        start.getFullYear(),
+        start.getMonth(),
+        start.getDate() + Math.max(1, Math.ceil(event.durationMinutes / 1440)),
+      )
       : end && end > start
         ? end
         : new Date(start.getTime() + Math.max(event.durationMinutes, 1) * 60_000)
@@ -180,12 +180,11 @@ function renderChip({ occurrence, segment, view }: EventCalendarRenderEventProps
   )
 }
 
-type Leg = { kind: "walk" | "bus" | "tight" | "same" | "last"; label: string }
+type Leg = { kind: "walk" | "tight" | "same" | "last"; label: string }
 
 const LEG_STYLES: Record<Leg["kind"], { icon: React.ElementType; avatar: string; meta: string }> = {
   walk: { icon: PersonStanding, avatar: "bg-muted text-muted-foreground", meta: "text-muted-foreground" },
   same: { icon: PersonStanding, avatar: "bg-muted text-muted-foreground", meta: "text-muted-foreground" },
-  bus: { icon: Bus, avatar: "bg-blue-500/10 text-blue-600 dark:text-blue-400", meta: "text-blue-600 dark:text-blue-400" },
   tight: { icon: TriangleAlert, avatar: "bg-destructive/10 text-destructive", meta: "text-destructive" },
   last: { icon: Flag, avatar: "bg-muted text-muted-foreground", meta: "text-muted-foreground" },
 }
@@ -217,7 +216,6 @@ function arrivalLeg(
   const walk = actualWalk ?? estimate
   const gap = Math.round((stop.start.getTime() - prev.end.getTime()) / 60_000)
   if (gap < walk + 2) return { kind: "tight", label: `Tight connection · ${walk} min` }
-  if (walk >= 10) return { kind: "bus", label: `Bus 30 · ${walk - 4} min` }
   return { kind: "walk", label: `${walk} min walk` }
 }
 
@@ -337,11 +335,11 @@ function useUserPosition() {
           (p) => {
             if (active) setPos({ lng: p.coords.longitude, lat: p.coords.latitude })
           },
-          () => {},
+          () => { },
           { maximumAge: 120_000, timeout: 8_000 },
         )
       })
-      .catch(() => {})
+      .catch(() => { })
     return () => {
       active = false
     }
@@ -395,63 +393,63 @@ function DayList({
   return (
     <>
       <ul className="flex flex-col border-t border-border px-2 sm:px-3">
-      {visibleStops.map((stop, i) => {
-        const prev = visibleStops[i - 1]
-        const leg = arrivalLeg(
-          prev,
-          stop,
-          routeLegs.byStop.get(stop.key),
-          i === 0 ? (routeLegs.fromLocation ?? fromLocationEstimate) : null,
-        )
-        const { icon: Icon, avatar, meta } = LEG_STYLES[leg.kind]
-        const RowIcon = stop.event.allDay ? CalendarDays : Icon
-        const rowAvatar = stop.event.allDay
-          ? "bg-muted text-muted-foreground"
-          : avatar
+        {visibleStops.map((stop, i) => {
+          const prev = visibleStops[i - 1]
+          const leg = arrivalLeg(
+            prev,
+            stop,
+            routeLegs.byStop.get(stop.key),
+            i === 0 ? (routeLegs.fromLocation ?? fromLocationEstimate) : null,
+          )
+          const { icon: Icon, avatar, meta } = LEG_STYLES[leg.kind]
+          const RowIcon = stop.event.allDay ? CalendarDays : Icon
+          const rowAvatar = stop.event.allDay
+            ? "bg-muted text-muted-foreground"
+            : avatar
 
-        return (
-          <li
-            key={stop.key}
-            className="flex items-center gap-3 border-b border-border/60 px-2 py-3 last:border-b-0"
-          >
-            <span className={cn("flex size-10 shrink-0 items-center justify-center rounded-full", rowAvatar)}>
-              <RowIcon className="size-5" />
-            </span>
-
-            <div className="min-w-0 flex-1">
-              <p className="flex items-center gap-2 truncate text-base font-semibold">
-                <span
-                  className="size-2 shrink-0 rounded-full"
-                  style={{ backgroundColor: stop.event.color }}
-                  aria-hidden
-                />
-                <span className="truncate">{stop.event.title}</span>
-              </p>
-              <p className="truncate text-sm text-muted-foreground">
-                {stop.event.data?.location || "Location not set"}
-              </p>
-            </div>
-
-            <div className="flex shrink-0 flex-col items-end text-right">
-              <span className="text-sm font-semibold tabular-nums">
-                {stop.event.allDay ? "All day" : format(stop.start, "h:mm a")}
-              </span>
-              {!stop.event.allDay && leg.label && (
-                <span className={cn("text-xs font-medium", meta)}>{leg.label}</span>
-              )}
-            </div>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              aria-label={`Edit ${stop.event.title}`}
-              onClick={() => onEdit(stop)}
+          return (
+            <li
+              key={stop.key}
+              className="flex items-center gap-3 border-b border-border/60 px-2 py-3 last:border-b-0"
             >
-              <Pencil className="size-4" />
-            </Button>
-          </li>
-        )
-      })}
+              <span className={cn("flex size-10 shrink-0 items-center justify-center rounded-full", rowAvatar)}>
+                <RowIcon className="size-5" />
+              </span>
+
+              <div className="min-w-0 flex-1">
+                <p className="flex items-center gap-2 truncate text-base font-semibold">
+                  <span
+                    className="size-2 shrink-0 rounded-full"
+                    style={{ backgroundColor: stop.event.color }}
+                    aria-hidden
+                  />
+                  <span className="truncate">{stop.event.title}</span>
+                </p>
+                <p className="truncate text-sm text-muted-foreground">
+                  {stop.event.data?.location || "Location not set"}
+                </p>
+              </div>
+
+              <div className="flex shrink-0 flex-col items-end text-right">
+                <span className="text-sm font-semibold tabular-nums">
+                  {stop.event.allDay ? "All day" : format(stop.start, "h:mm a")}
+                </span>
+                {!stop.event.allDay && leg.label && (
+                  <span className={cn("text-xs font-medium", meta)}>{leg.label}</span>
+                )}
+              </div>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                aria-label={`Edit ${stop.event.title}`}
+                onClick={() => onEdit(stop)}
+              >
+                <Pencil className="size-4" />
+              </Button>
+            </li>
+          )
+        })}
       </ul>
     </>
   )
@@ -640,7 +638,7 @@ export function DayCalendar({
     })
     setError(null)
   }
-  
+
   const createEvent = async () => {
     if (!scheduleId || !form) return
     const norm = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim()
@@ -675,9 +673,9 @@ export function DayCalendar({
               : { startTime: form.startTime, endTime: form.endTime }),
             ...(form.repeatWeekly
               ? {
-                  days: [WEEKDAYS[new Date(`${form.startDate}T12:00:00`).getDay()]],
-                  ...(form.repeatUntil ? { until: form.repeatUntil } : {}),
-                }
+                days: [WEEKDAYS[new Date(`${form.startDate}T12:00:00`).getDay()]],
+                ...(form.repeatUntil ? { until: form.repeatUntil } : {}),
+              }
               : {}),
           }),
         },
@@ -730,11 +728,11 @@ export function DayCalendar({
             endTime: form.endTime,
             ...(isRecurring && scope
               ? {
-                  scope,
-                  occurrenceDate:
-                    editing.event.data?.recurrenceId ??
-                    `${localDate(editing.start)}T${localTime(editing.start)}`,
-                }
+                scope,
+                occurrenceDate:
+                  editing.event.data?.recurrenceId ??
+                  `${localDate(editing.start)}T${localTime(editing.start)}`,
+              }
               : {}),
           }),
         },
@@ -779,10 +777,10 @@ export function DayCalendar({
             scope: deleteScope,
             ...(deleteScope === "occurrence"
               ? {
-                  occurrenceDate:
-                    editing.event.data?.recurrenceId ??
-                    `${localDate(editing.start)}T${localTime(editing.start)}`,
-                }
+                occurrenceDate:
+                  editing.event.data?.recurrenceId ??
+                  `${localDate(editing.start)}T${localTime(editing.start)}`,
+              }
               : {}),
           }),
         },
