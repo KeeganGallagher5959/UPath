@@ -9,7 +9,6 @@ import { lookupBuilding, normalizeName } from "@/lib/buildings"
 import { fetchRoute, hasMissed, inCampus, isNearLine, metersBetween } from "@/lib/routing"
 import { useNowMinutes } from "@/lib/use-now"
 
-const MAP_MODES = TRANSPORT.filter((t) => t.value !== "bus")
 
 type Stop = {
   label: string
@@ -390,7 +389,7 @@ export function RouteMap({
         role="radiogroup"
         aria-label="Travel mode"
       >
-        {MAP_MODES.map(({ value, label, icon: Icon }) => {
+        {TRANSPORT.map(({ value, label, icon: Icon }) => {
           const selected = value === mode
           return (
             <button

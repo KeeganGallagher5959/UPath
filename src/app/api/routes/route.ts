@@ -5,7 +5,7 @@ import { route } from "@/lib/ors";
 import { inCampus } from "@/lib/routing";
 
 /**
- * GET /api/routes?from=<location id>&to=<location id>&mode=foot|bike|car|bus
+ * GET /api/routes?from=<location id>&to=<location id>&mode=foot|bike|car
  * Returns duration, distance, and the line to draw between two of the user's
  * locations. Duration/distance are cached in route_cache.
  */
