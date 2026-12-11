@@ -515,10 +515,12 @@ function buildEventIndex<TData>(
   const occurrences: EventCalendarOccurrence<TData>[] = []
   for (const event of events) {
     const replaced = overrideTimes.get(event.id)
+    const excluded = new Set(event.excludedOccurrences?.map((date) => date.getTime()) ?? [])
     const custom = opts.getOccurrences?.(event, visibleRange, { timeZone })
     if (custom) {
       custom.forEach((occ, i) => {
         if (replaced?.has(occ.start.getTime())) return
+        if (excluded.has(occ.start.getTime())) return
         if (!rangesIntersect({ start: occ.start, end: occ.end }, visibleRange))
           return
         occurrences.push({
@@ -536,8 +538,10 @@ function buildEventIndex<TData>(
     }
     const expanded = expandRecurrence(event, visibleRange, { timeZone })
     occurrences.push(
-      ...(replaced
-        ? expanded.filter((occ) => !replaced.has(occ.start.getTime()))
+      ...(replaced || excluded.size > 0
+        ? expanded.filter(
+            (occ) => !replaced?.has(occ.start.getTime()) && !excluded.has(occ.start.getTime())
+          )
         : expanded)
     )
   }

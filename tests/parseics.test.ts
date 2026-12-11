@@ -511,6 +511,76 @@ END:VCALENDAR`;
     expect(deleted.ok).toBe(true);
   });
 
+  it("deletes only the selected occurrence of a recurring event", () => {
+    const text = `BEGIN:VCALENDAR
+X-WR-TIMEZONE:America/New_York
+BEGIN:VEVENT
+UID:weekly
+DTSTART:20260909T101000
+DURATION:PT0H50M
+RRULE:FREQ=WEEKLY;BYDAY=MO,WE,FR;UNTIL=20261215
+SUMMARY:Weekly class
+END:VEVENT
+END:VCALENDAR`;
+
+    const deleted = deleteEvent(text, "weekly", {
+      scope: "occurrence",
+      occurrenceDate: "2026-09-11T10:10",
+    });
+
+    expect(deleted.ok).toBe(true);
+    if (!deleted.ok) return;
+    const series = parseIcs(deleted.text).events.find((event) => event.id === "weekly");
+    expect(series).toBeDefined();
+    if (!series) return;
+    expect(getOccurrences(series, "2026-09-11", "2026-09-11")).toEqual([]);
+    expect(deleted.text).toContain("STATUS:CANCELLED");
+    expect(getOccurrences(series, "2026-09-14", "2026-09-14")).toEqual(["2026-09-14"]);
+  });
+
+  it("deletes the recurring series and its occurrence overrides", () => {
+    const text = `BEGIN:VCALENDAR
+BEGIN:VEVENT
+UID:weekly
+DTSTART:20260909T101000
+DURATION:PT0H50M
+RRULE:FREQ=WEEKLY;BYDAY=MO,WE,FR
+SUMMARY:Weekly class
+END:VEVENT
+BEGIN:VEVENT
+UID:weekly
+RECURRENCE-ID:20260911T101000
+DTSTART:20260911T111000
+DURATION:PT0H50M
+SUMMARY:Weekly class
+END:VEVENT
+BEGIN:VEVENT
+UID:other
+DTSTART:20260909T130000
+DURATION:PT0H50M
+SUMMARY:Other class
+END:VEVENT
+END:VCALENDAR`;
+
+    const deleted = deleteEvent(text, "weekly", { scope: "series" });
+
+    expect(deleted.ok).toBe(true);
+    if (!deleted.ok) return;
+    expect(parseIcs(deleted.text).events.map((event) => event.id)).toEqual(["other"]);
+  });
+
+  it("rejects a date that is not an occurrence when deleting one", () => {
+    const deleted = deleteEvent(SAMPLE, "COMPSCI 250-01 LEC(12052)|2026-09-09T13:25", {
+      scope: "occurrence",
+      occurrenceDate: "2026-09-10T13:25",
+    });
+
+    expect(deleted).toMatchObject({
+      ok: false,
+      error: "Choose a valid occurrence of the selected event.",
+    });
+  });
+
   it("finds a UID with folded continuation lines", () => {
     const text = `BEGIN:VCALENDAR
 BEGIN:VEVENT

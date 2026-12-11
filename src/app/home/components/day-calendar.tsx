@@ -5,8 +5,11 @@ import { useEffect, useState } from "react"
 import { format } from "date-fns"
 import {
   Bus,
+  Calendar,
+  ChevronDown,
   ChevronLeft,
   CalendarDays,
+  CalendarRange,
   Flag,
   List,
   Pencil,
@@ -21,6 +24,7 @@ import {
   EventCalendar,
   useEventCalendarDay,
   useEventCalendarNavigation,
+  useEventCalendarView,
   type EventCalendarRenderEventProps,
 } from "@/components/reui/event-calendar/event-calendar"
 import { EventCalendarContent } from "@/components/reui/event-calendar/event-calendar-content"
@@ -41,6 +45,13 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 
 type ClassData = {
   eventId: string
@@ -50,6 +61,7 @@ type ClassData = {
   recurrenceId?: string
 }
 type Mode = "list" | "calendar"
+type CalendarView = "day" | "week" | "month"
 
 const INITIAL_DATE = new Date("1970-01-01T12:00:00")
 
@@ -90,6 +102,11 @@ function buildEvents(events: IcsEvent[]): CalendarEvent<ClassData>[] {
     const [originalDate, originalTime] = event.recurrenceId?.split("T") ?? []
     const originalStart =
       originalDate && originalTime ? makeDate(originalDate, originalTime) ?? undefined : undefined
+    const excludedOccurrences = event.excludedOccurrences?.flatMap((value) => {
+      const [date, time] = value.split("T")
+      const excluded = date && time ? makeDate(date, time) : null
+      return excluded ? [excluded] : []
+    })
     const color = getEventColor(event.color) ?? EVENT_COLOR_OPTIONS[index % EVENT_COLOR_OPTIONS.length]
 
     return [{
@@ -103,6 +120,7 @@ function buildEvents(events: IcsEvent[]): CalendarEvent<ClassData>[] {
       recurrence: recurrenceRule,
       recurringEventId: event.recurrenceId ? event.id : undefined,
       originalStart,
+      excludedOccurrences,
       data: {
         eventId: event.id,
         location: event.location,
@@ -122,7 +140,11 @@ type EventForm = {
   startDate: string
   startTime: string
   endTime: string
+  repeatWeekly: boolean
+  repeatUntil: string
 }
+
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
 
 function localDate(date: Date) {
   return [
@@ -136,13 +158,24 @@ function localTime(date: Date) {
   return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`
 }
 
-function renderChip({ occurrence, segment }: EventCalendarRenderEventProps<ClassData>) {
+function renderChip({ occurrence, segment, view }: EventCalendarRenderEventProps<ClassData>) {
+  if (view === "month") return null
+
   const location = occurrence.event.data?.location
   const minutes = (segment.endMin ?? 0) - (segment.startMin ?? 0)
 
   return (
-    <span className="flex h-full min-w-0 flex-col gap-0.5">
-      <span className="truncate font-semibold">{occurrence.event.title}</span>
+    <span className="flex h-full w-full min-w-0 flex-col gap-0.5">
+      <span
+        className={cn(
+          "w-full font-semibold",
+          view === "week"
+            ? "whitespace-normal break-words [overflow-wrap:anywhere] text-[11px] leading-tight"
+            : "truncate",
+        )}
+      >
+        {occurrence.event.title}
+      </span>
       {location && minutes >= 45 && (
         <span className="truncate text-[11px] font-medium text-(--ec-event-color)">
           {location}
@@ -262,19 +295,6 @@ function DayList({
   )
 }
 
-function StopCount() {
-  const { date } = useEventCalendarNavigation()
-  const { segments } = useEventCalendarDay(date)
-  const count = new Set(
-    [...segments.allDay, ...segments.timed].map((segment) => segment.occurrence.key),
-  ).size
-  return (
-    <span className="text-xs font-medium text-muted-foreground">
-      {count} {count === 1 ? "stop" : "stops"}
-    </span>
-  )
-}
-
 function AddEventButton({ onAdd, disabled }: {
   onAdd: (date: Date) => void,
   disabled?: boolean,
@@ -285,12 +305,12 @@ function AddEventButton({ onAdd, disabled }: {
       type="button"
       variant="outline"
       size="sm"
-      className="gap-1.5"
+      className="shrink-0 gap-1.5"
       disabled={disabled}
       onClick={() => onAdd(date)}
     >
       <Plus className="size-4" />
-      Add event
+      <span className="sr-only sm:not-sr-only">Add event</span>
     </Button>
   )
 }
@@ -305,10 +325,59 @@ function InitializeToday() {
   return null
 }
 
+function SyncCalendarView({ view }: { view: CalendarView }) {
+  const { setView } = useEventCalendarView()
+
+  useEffect(() => {
+    setView(view)
+  }, [view, setView])
+
+  return null
+}
+
 const MODES: { value: Mode; label: string; icon: React.ElementType }[] = [
   { value: "list", label: "List", icon: List },
   { value: "calendar", label: "Calendar", icon: CalendarDays },
 ]
+
+const CALENDAR_VIEWS: Record<CalendarView, { label: string; icon: React.ElementType }> = {
+  day: { label: "Day", icon: CalendarDays },
+  week: { label: "Week", icon: CalendarRange },
+  month: { label: "Month", icon: Calendar },
+}
+
+function CalendarViewMenu({
+  value,
+  onChange,
+}: {
+  value: CalendarView
+  onChange: (view: CalendarView) => void
+}) {
+  const { label, icon: Icon } = CALENDAR_VIEWS[value]
+
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        aria-label="Calendar time range"
+        className="flex shrink-0 items-center gap-1.5 justify-self-end rounded-full bg-muted px-3 py-1.5 text-xs font-semibold transition-colors outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
+      >
+        <Icon className="size-3.5" />
+        {label}
+        <ChevronDown className="size-3.5 text-muted-foreground" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="min-w-32">
+        <DropdownMenuRadioGroup value={value} onValueChange={onChange}>
+          {Object.entries(CALENDAR_VIEWS).map(([view, { label, icon: Icon }]) => (
+            <DropdownMenuRadioItem key={view} value={view} closeOnClick>
+              <Icon className="size-4" />
+              {label}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
 
 export function DayCalendar({
   scheduleId,
@@ -321,11 +390,15 @@ export function DayCalendar({
 }) {
   const [events, setEvents] = useState<CalendarEvent<ClassData>[]>([])
   const [mode, setMode] = useState<Mode>("list")
+  const [calendarView, setCalendarView] = useState<CalendarView>("day")
+  const [selectedEvent, setSelectedEvent] =
+    useState<EventCalendarOccurrence<ClassData> | null>(null)
   const [editing, setEditing] = useState<EventCalendarOccurrence<ClassData> | null>(null)
   const [creating, setCreating] = useState(false)
   const [form, setForm] = useState<EventForm | null>(null)
   const [editScope, setEditScope] = useState<"occurrence" | "following" | null>(null)
   const [scopePromptOpen, setScopePromptOpen] = useState(false)
+  const [deletePromptOpen, setDeletePromptOpen] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -366,6 +439,7 @@ export function DayCalendar({
     const isRecurring = Boolean(occurrence.event.recurrence || occurrence.event.data?.recurrenceId)
     setEditScope(isRecurring ? null : "following")
     setScopePromptOpen(false)
+    setDeletePromptOpen(false)
     setForm({
       name: occurrence.event.title,
       color: occurrence.event.data?.colorName ?? EVENT_COLOR_OPTIONS[0].name,
@@ -374,6 +448,8 @@ export function DayCalendar({
       startDate: localDate(occurrence.start),
       startTime: localTime(occurrence.start),
       endTime: localTime(occurrence.end),
+      repeatWeekly: false,
+      repeatUntil: "",
     })
     setError(null)
   }
@@ -382,6 +458,7 @@ export function DayCalendar({
     setEditing(null)
     setEditScope(null)
     setScopePromptOpen(false)
+    setDeletePromptOpen(false)
     setCreating(true)
     setForm({
       name: "",
@@ -391,6 +468,8 @@ export function DayCalendar({
       startDate: localDate(date),
       startTime: "09:00",
       endTime: "10:00",
+      repeatWeekly: false,
+      repeatUntil: "",
     })
     setError(null)
   }
@@ -427,6 +506,12 @@ export function DayCalendar({
             ...(form.allDay
               ? {}
               : { startTime: form.startTime, endTime: form.endTime }),
+            ...(form.repeatWeekly
+              ? {
+                  days: [WEEKDAYS[new Date(`${form.startDate}T12:00:00`).getDay()]],
+                  ...(form.repeatUntil ? { until: form.repeatUntil } : {}),
+                }
+              : {}),
           }),
         },
       )
@@ -500,17 +585,38 @@ export function DayCalendar({
     }
   }
 
-  const deleteEvent = async () => {
+  const deleteEvent = async (scopeChoice?: "occurrence" | "series") => {
     if (!scheduleId || !editing) return
     const eventId = editing.event.data?.eventId
     if (!eventId) return
+    const isRecurring = Boolean(editing.event.recurrence || editing.event.data?.recurrenceId)
+    const scope = scopeChoice ?? (isRecurring ? undefined : "series")
+    if (isRecurring && !scope) {
+      setDeletePromptOpen(true)
+      return
+    }
+    const deleteScope = scope ?? "series"
 
     setSaving(true)
     setError(null)
+    setDeletePromptOpen(false)
     try {
       const response = await fetch(
         `/api/schedules/${encodeURIComponent(scheduleId)}/events/${encodeURIComponent(eventId)}`,
-        { method: "DELETE" },
+        {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            scope: deleteScope,
+            ...(deleteScope === "occurrence"
+              ? {
+                  occurrenceDate:
+                    editing.event.data?.recurrenceId ??
+                    `${localDate(editing.start)}T${localTime(editing.start)}`,
+                }
+              : {}),
+          }),
+        },
       )
       const result = await response.json()
       if (!response.ok) throw new Error(result.error || "Failed to delete event.")
@@ -519,6 +625,7 @@ export function DayCalendar({
       setForm(null)
       setEditScope(null)
       setScopePromptOpen(false)
+      setDeletePromptOpen(false)
     } catch (deleteError) {
       setError(deleteError instanceof Error ? deleteError.message : "Failed to delete event.")
     } finally {
@@ -529,7 +636,8 @@ export function DayCalendar({
   return (
     <section
       className={cn(
-        "flex flex-col overflow-hidden rounded-2xl border border-border bg-card",
+        "flex min-h-0 flex-col overflow-hidden rounded-2xl border border-border bg-card",
+        mode !== "list" && "flex-1",
         className
       )}
     >
@@ -537,24 +645,39 @@ export function DayCalendar({
         events={scheduleId ? events : []}
         defaultDate={INITIAL_DATE}
         defaultView="day"
-        views={["day"]}
+        views={["day", "week", "month"]}
         dayStartHour={8}
         dayEndHour={18}
+        onEventClick={(occurrence) => setSelectedEvent(occurrence)}
         interactions={{ drag: false, resize: false, selectSlot: false }}
         renderEvent={renderChip}
-        className={cn("w-full", mode === "calendar" && "h-[32rem]")}
+        eventTooltip={{ side: "top", delay: 250 }}
+        renderEventTooltip={({ label, occurrence }) => (
+          <div className="flex max-w-64 flex-col gap-1 whitespace-normal break-words">
+            {label && <p className="font-semibold">{label}</p>}
+            {occurrence.event.data?.location && (
+              <p className="text-xs text-muted-foreground">
+                {occurrence.event.data.location}
+              </p>
+            )}
+          </div>
+        )}
+        classNames={{ eventTooltip: "max-w-64 whitespace-normal" }}
+        className={cn(
+          "min-h-0 w-full flex-1",
+          mode !== "list" && "lg:h-[32rem] lg:flex-none",
+          mode === "calendar" && calendarView === "week" && "[--ec-event-min-h:2rem]",
+        )}
       >
         <InitializeToday />
-        <header className="flex items-center justify-between gap-2 px-4 pt-3">
-          <div className="flex min-w-0 items-baseline gap-2">
-            <h2 className="truncate text-lg font-bold tracking-tight">{calendarName}</h2>
-            <StopCount />
-          </div>
+        <SyncCalendarView view={mode === "list" ? "day" : calendarView} />
+        <header className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 px-4 pt-3">
+          <h2 className="min-w-0 truncate text-lg font-bold tracking-tight">{calendarName}</h2>
 
           <div
             role="radiogroup"
             aria-label="Schedule view"
-            className="flex shrink-0 items-center gap-0.5 rounded-full bg-muted p-0.5"
+            className="flex items-center gap-0.5 rounded-full bg-muted p-0.5"
           >
             {MODES.map(({ value, label, icon: Icon }) => (
               <button
@@ -571,10 +694,14 @@ export function DayCalendar({
                 )}
               >
                 <Icon className="size-3.5" />
-                {label}
+                <span className="sr-only sm:not-sr-only">{label}</span>
               </button>
             ))}
           </div>
+
+          {mode === "calendar" && (
+            <CalendarViewMenu value={calendarView} onChange={setCalendarView} />
+          )}
         </header>
 
         {scheduleId && loadError && (
@@ -583,19 +710,22 @@ export function DayCalendar({
           </p>
         )}
 
-        <div className="flex items-center gap-1 px-2 pt-2">
-          <EventCalendarNavToday className="min-w-16 bg-primary px-3 font-semibold text-primary-foreground hover:bg-primary/80" />
+        <div className="flex items-center gap-1 px-2 py-2">
           <EventCalendarNavPrev />
+          <EventCalendarNavToday className="min-w-16 bg-primary px-3 font-semibold text-primary-foreground shadow-sm hover:bg-primary/90" />
           <EventCalendarNavNext />
-          <EventCalendarTitle className="ms-2 min-w-0 truncate" />
-        </div>
-
-        <div className="flex items-center justify-start gap-1 px-2 pb-2">
+          <EventCalendarTitle className="ms-1 flex-1" />
           <AddEventButton onAdd={openCreator} disabled={!scheduleId} />
           <EventCalendarDatePicker />
         </div>
 
-        {mode === "calendar" ? <EventCalendarContent /> : <DayList onEdit={openEditor} />}
+        {mode === "list" ? (
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <DayList onEdit={openEditor} />
+          </div>
+        ) : (
+          <EventCalendarContent />
+        )}
       </EventCalendar>
 
       <Dialog
@@ -607,25 +737,31 @@ export function DayCalendar({
             setForm(null)
             setEditScope(null)
             setScopePromptOpen(false)
+            setDeletePromptOpen(false)
             setError(null)
           }
         }}
       >
         <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
-          {scopePromptOpen && (
+          {(scopePromptOpen || deletePromptOpen) && (
             <Button
               type="button"
               variant="ghost"
               size="icon"
               aria-label="Back to editing"
               className="absolute top-3 left-3"
-              onClick={() => setScopePromptOpen(false)}
+              onClick={() => {
+                setScopePromptOpen(false)
+                setDeletePromptOpen(false)
+              }}
             >
               <ChevronLeft className="size-4" />
             </Button>
           )}
-          <DialogHeader className={cn(scopePromptOpen && "pl-10")}>
-            <DialogTitle>{creating ? "Add event" : "Edit event"}</DialogTitle>
+          <DialogHeader className={cn((scopePromptOpen || deletePromptOpen) && "pl-10")}>
+            <DialogTitle>
+              {creating ? "Add event" : deletePromptOpen ? "Delete event" : "Edit event"}
+            </DialogTitle>
           </DialogHeader>
           {editing && scopePromptOpen && (
             <div className="flex flex-col gap-3">
@@ -640,7 +776,31 @@ export function DayCalendar({
               </Button>
             </div>
           )}
-          {form && !scopePromptOpen && (
+          {editing && deletePromptOpen && (
+            <div className="flex flex-col gap-3">
+              <p className="text-sm text-muted-foreground">
+                This event repeats. Which would you like to delete?
+              </p>
+              {error && <p className="text-sm text-destructive">{error}</p>}
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => void deleteEvent("occurrence")}
+                disabled={saving}
+              >
+                Only this occurrence
+              </Button>
+              <Button
+                type="button"
+                variant="destructive"
+                onClick={() => void deleteEvent("series")}
+                disabled={saving}
+              >
+                Entire series
+              </Button>
+            </div>
+          )}
+          {form && !scopePromptOpen && !deletePromptOpen && (
             <div className="flex flex-col gap-4">
               <div className="flex flex-col gap-2">
                 <Label htmlFor="calendar-event-name">Name</Label>
@@ -709,6 +869,40 @@ export function DayCalendar({
                   onChange={(event) => setForm({ ...form, startDate: event.target.value })}
                 />
               </div>
+              {creating && (
+                <div className="flex flex-col gap-3">
+                  <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm font-medium">
+                    <input
+                      type="checkbox"
+                      className="size-4 accent-primary"
+                      checked={form.repeatWeekly}
+                      onChange={(event) =>
+                        setForm({ ...form, repeatWeekly: event.target.checked })
+                      }
+                    />
+                    <span>Repeat weekly</span>
+                  </label>
+                  {form.repeatWeekly && (
+                    <div className="flex flex-col gap-2">
+                      <Label htmlFor="calendar-event-repeat-until">
+                        Repeat until (optional)
+                      </Label>
+                      <Input
+                        id="calendar-event-repeat-until"
+                        type="date"
+                        min={form.startDate}
+                        value={form.repeatUntil}
+                        onChange={(event) =>
+                          setForm({ ...form, repeatUntil: event.target.value })
+                        }
+                      />
+                      <p className="text-xs text-muted-foreground">
+                        Leave blank to repeat indefinitely.
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
               {!form.allDay && (
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div className="flex flex-col gap-2">
@@ -754,6 +948,48 @@ export function DayCalendar({
                   {saving ? "Saving..." : creating ? "Add event" : "Save changes"}
                 </Button>
               </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={selectedEvent !== null}
+        onOpenChange={(open) => {
+          if (!open) setSelectedEvent(null)
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle className="break-words">
+              {selectedEvent?.event.title}
+            </DialogTitle>
+          </DialogHeader>
+          {selectedEvent && (
+            <div className="flex flex-col gap-2 text-sm">
+              <p>{format(selectedEvent.start, "EEEE, MMMM d, yyyy")}</p>
+              <p className="text-muted-foreground">
+                {selectedEvent.allDay
+                  ? "All day"
+                  : `${format(selectedEvent.start, "h:mm a")} – ${format(selectedEvent.end, "h:mm a")}`}
+              </p>
+              {selectedEvent.event.data?.location && (
+                <p className="break-words text-muted-foreground">
+                  {selectedEvent.event.data.location}
+                </p>
+              )}
+              <Button
+                type="button"
+                className="mt-2"
+                disabled={!scheduleId}
+                onClick={() => {
+                  openEditor(selectedEvent)
+                  setSelectedEvent(null)
+                }}
+              >
+                <Pencil className="size-4" />
+                Edit event
+              </Button>
             </div>
           )}
         </DialogContent>
