@@ -92,13 +92,19 @@ export async function DELETE(request: Request, { params }: Ctx) {
   if (options?.occurrenceDate !== undefined && typeof options.occurrenceDate !== "string") {
     return NextResponse.json({ error: "Choose a valid occurrence date." }, { status: 400 });
   }
+  const scope: "occurrence" | "series" | undefined =
+    options?.scope === "occurrence" || options?.scope === "series"
+      ? options.scope
+      : undefined;
+  const occurrenceDate =
+    typeof options?.occurrenceDate === "string"
+      ? options.occurrenceDate
+      : undefined;
 
   const done = await applyEdit(scheduleId, (text) =>
     deleteEvent(text, eventId, {
-      ...(options?.scope ? { scope: options.scope } : {}),
-      ...(typeof options?.occurrenceDate === "string"
-        ? { occurrenceDate: options.occurrenceDate }
-        : {}),
+      ...(scope ? { scope } : {}),
+      ...(occurrenceDate !== undefined ? { occurrenceDate } : {}),
     }),
   );
   if ('response' in done) return done.response;

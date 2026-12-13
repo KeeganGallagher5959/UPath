@@ -10,6 +10,7 @@ import { DayCalendar } from "@/app/home/components/day-calendar";
 const setView = jest.fn();
 const goTo = jest.fn();
 const today = jest.fn();
+const calendarRange = jest.fn<(start: number, end: number) => void>();
 const mockDropdownOnValueChange = jest.fn<(value: string) => void>();
 
 jest.mock("@/components/reui/event-calendar/event-calendar", () => ({
@@ -17,6 +18,8 @@ jest.mock("@/components/reui/event-calendar/event-calendar", () => ({
     events,
     children,
     onEventClick,
+    dayStartHour,
+    dayEndHour,
   }: {
     events: Array<{
       id: string;
@@ -28,6 +31,8 @@ jest.mock("@/components/reui/event-calendar/event-calendar", () => ({
       data?: unknown;
     }>;
     children: React.ReactNode;
+    dayStartHour?: number;
+    dayEndHour?: number;
     onEventClick?: (occurrence: {
       key: string;
       eventId: string;
@@ -37,7 +42,9 @@ jest.mock("@/components/reui/event-calendar/event-calendar", () => ({
       allDay: boolean;
       isRecurring: boolean;
     }) => void;
-  }) => (
+  }) => {
+    calendarRange(dayStartHour ?? -1, dayEndHour ?? -1);
+    return (
     <div data-testid="event-calendar" data-event-count={events.length}>
       {children}
       {events[0] && (
@@ -60,7 +67,8 @@ jest.mock("@/components/reui/event-calendar/event-calendar", () => ({
         </button>
       )}
     </div>
-  ),
+    );
+  },
   useEventCalendarDay: () => ({ segments: { allDay: [], timed: [] } }),
   useEventCalendarNavigation: () => ({
     date: new Date("2026-12-10T12:00:00"),
@@ -123,6 +131,7 @@ beforeEach(() => {
   setView.mockReset();
   goTo.mockReset();
   today.mockReset();
+  calendarRange.mockReset();
   mockDropdownOnValueChange.mockReset();
   global.fetch = jest.fn(
     () => new Promise<Response>(() => undefined),
@@ -130,6 +139,12 @@ beforeEach(() => {
 });
 
 describe("DayCalendar weekly view", () => {
+  it("shows the full 24-hour day instead of a fixed 8 AM to 6 PM window", () => {
+    render(<DayCalendar scheduleId="schedule-1" calendarName="Fall classes" />);
+
+    expect(calendarRange).toHaveBeenCalledWith(0, 24);
+  });
+
   it("switches from list mode to calendar mode and then to week mode", async () => {
     render(<DayCalendar scheduleId="schedule-1" calendarName="Fall classes" />);
 

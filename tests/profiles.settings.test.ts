@@ -98,6 +98,6 @@ describe("Settings API (save profile settings)", () => {
         const data = await response.json();
 
         expect(response.status).toBe(400);
-        expect(data.error).toBe("invalid input value for enum");
+        expect(data.error).toBe("Invalid transport mode");
     });
 });
