@@ -19,7 +19,6 @@ CREATE TABLE public.profiles (
     CHECK (theme IN ('light', 'dark', 'system')),
     CHECK (mode IN ('foot', 'bike', 'car', 'bus'))
 );
-
 -- + Create profile if new (when Auth updated)
 CREATE FUNCTION public.handle_new_user()
 RETURNS trigger
@@ -33,11 +32,9 @@ BEGIN
     RETURN NEW;
 END;
 $$;
-
 CREATE TRIGGER on_auth_user_created
 AFTER INSERT ON auth.users
 FOR EACH ROW EXECUTE FUNCTION public.handle_new_user();
-
 -- --------------------------------------------------------------------------------
 -- Location: Based on Coordinates
 -- --------------------------------------------------------------------------------
@@ -57,9 +54,7 @@ CREATE TABLE public.locations (
     long double precision NOT NULL CHECK (long BETWEEN -180 AND 180),
     created_at timestamptz NOT NULL DEFAULT now()
 );
-
 CREATE INDEX locations_uid ON public.locations (uid);
-
 -- --------------------------------------------------------------------------------
 -- Schedule: A plan for a day with collection of stops, a profile can have many schedule
 -- --------------------------------------------------------------------------------
@@ -78,9 +73,7 @@ CREATE TABLE public.schedules (
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now()
 );
-
 CREATE INDEX schedules_uid_weekday ON public.schedules (uid, weekday);
-
 -- Get new update time for changes in schedules
 CREATE FUNCTION public.get_updated_at()
 RETURNS trigger
@@ -92,13 +85,11 @@ BEGIN
     RETURN NEW;
 END;
 $$;
-
 CREATE TRIGGER schedules_set_updated_at
 BEFORE UPDATE ON public.schedules
 FOR EACH ROW
 WHEN (old.* IS DISTINCT FROM new.*)
 EXECUTE FUNCTION public.get_updated_at();
-
 -- --------------------------------------------------------------------------------
 -- Schedule Stops: The collection of locations in a schedule.
 -- --------------------------------------------------------------------------------
@@ -125,10 +116,8 @@ CREATE TABLE public.schedule_stops (
     note text CHECK (note IS null OR char_length(btrim(note)) <= 2000),
     CHECK (end_time > start_time)
 );
-
 CREATE INDEX schedule_stops_time_id
 ON public.schedule_stops (schedule_id, start_time, end_time);
-
 -- --------------------------------------------------------------------------------
 -- Route Cache: Saved Open Route Service results between two stops.
 -- --------------------------------------------------------------------------------
@@ -156,9 +145,7 @@ CREATE TABLE public.route_cache (
     fetched_at timestamptz NOT NULL DEFAULT now(),
     UNIQUE (origin_loc_id, dest_loc_id, mode)
 );
-
 CREATE INDEX route_cache_dest_id ON public.route_cache (dest_loc_id);
-
 -- --------------------------------------------------------------------------------
 -- Row Level Security
 -- --------------------------------------------------------------------------------
@@ -168,7 +155,6 @@ ALTER TABLE public.locations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.schedules ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.schedule_stops ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.route_cache ENABLE ROW LEVEL SECURITY;
-
 -- Profiles:
 -- Created and delete by signup trigger and auth user
 -- User can read and update their own row.
@@ -177,15 +163,12 @@ ALTER TABLE public.route_cache ENABLE ROW LEVEL SECURITY;
 CREATE POLICY "read own profile" ON public.profiles
 FOR SELECT
 USING (id = (SELECT auth.uid()));
-
 CREATE POLICY "update own profile" ON public.profiles
 FOR UPDATE
 USING (id = (SELECT auth.uid()))
 WITH CHECK (id = (SELECT auth.uid()));
-
 REVOKE UPDATE ON public.profiles FROM authenticated;
 GRANT UPDATE (theme, mode, access) ON public.profiles TO authenticated;
-
 -- Locations:
 -- User can see, edit, or delete their own row.
 
@@ -193,7 +176,6 @@ CREATE POLICY "own location" ON public.locations
 FOR ALL
 USING (uid = (SELECT auth.uid()))
 WITH CHECK (uid = (SELECT auth.uid()));
-
 -- Schedules:
 -- User can see, edit, or delete their own row.
 
@@ -201,7 +183,6 @@ CREATE POLICY "own schedule" ON public.schedules
 FOR ALL
 USING (uid = (SELECT auth.uid()))
 WITH CHECK (uid = (SELECT auth.uid()));
-
 -- Schedule Stops
 -- User can see, edit, or delete their own row.
 -- Check Ownership through the schedule and location as there're no user id.
@@ -230,7 +211,6 @@ WITH CHECK (
             AND l.uid = (SELECT auth.uid())
     )
 );
-
 -- Route Cache
 -- User can read cached routes between their own locations.
 -- User can't write

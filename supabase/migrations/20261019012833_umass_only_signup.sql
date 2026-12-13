@@ -14,13 +14,11 @@ BEGIN
     RETURN new;
 END;
 $$;
-
 -- Block sign-ups with other domains:
 
 CREATE TRIGGER enforce_umass_email_insert
     BEFORE INSERT ON auth.users
     FOR EACH ROW EXECUTE FUNCTION public.enforce_umass_email();
-
 -- Block changing existing UMass email to other form of email
 
 CREATE TRIGGER enforce_umass_email_update
