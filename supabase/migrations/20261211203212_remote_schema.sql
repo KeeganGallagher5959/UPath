@@ -1,0 +1,7 @@
+ALTER TABLE "public"."schedules"
+  ALTER COLUMN "ics" SET DEFAULT 'BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//UPath//EN
+END:VCALENDAR
+'::text;
+
