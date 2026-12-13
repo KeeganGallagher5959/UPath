@@ -1128,12 +1128,9 @@ function EventCalendarMoreIndicator({
   const isDragging = useEventCalendarSelector<unknown, boolean>(
     (state) => state.drag !== null
   )
-  useEffect(() => {
-    if (isDragging) setOpen(false)
-  }, [isDragging])
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover open={!isDragging && open} onOpenChange={setOpen}>
       <PopoverTrigger
         data-slot="event-calendar-more"
         data-drop-into={dropInto ? "" : undefined}

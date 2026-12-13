@@ -14,7 +14,10 @@ export function minutesOfDay(hhmm: string | null | undefined): number | null {
     if (!hhmm) return null
     const match = /^(\d{1,2}):(\d{2})$/.exec(hhmm.trim())
     if (!match) return null
-    return Number(match[1]) * 60 + Number(match[2])
+    const hours = Number(match[1])
+    const minutes = Number(match[2])
+    if (hours > 23 || minutes > 59) return null
+    return hours * 60 + minutes
 }
 
 /** True if a class starting at `hhmm` started more than MISSED_AFTER_MIN minutes before `nowMin`. */
@@ -47,7 +50,37 @@ export function metersBetween(a: Point, b: Point) {
 
 /** True if `p` is within `meters` of any point on the route line. */
 export function isNearLine(p: Point, line: [number, number][], meters: number) {
-    return line.some(([lng, lat]) => metersBetween(p, { lng, lat }) <= meters)
+    if (!Number.isFinite(meters) || meters < 0 || line.length === 0) return false
+    if (line.length === 1) {
+        const [lng, lat] = line[0]
+        return metersBetween(p, { lng, lat }) <= meters
+    }
+
+    for (let i = 1; i < line.length; i++) {
+        const [lngA, latA] = line[i - 1]
+        const [lngB, latB] = line[i]
+        const segmentLength = metersBetween(
+            { lng: lngA, lat: latA },
+            { lng: lngB, lat: latB }
+        )
+        if (segmentLength === 0) {
+            if (metersBetween(p, { lng: lngA, lat: latA }) <= meters) return true
+            continue
+        }
+
+        const dx = lngB - lngA
+        const dy = latB - latA
+        const px = p.lng - lngA
+        const py = p.lat - latA
+        const projection = (px * dx + py * dy) / (dx * dx + dy * dy)
+        const clamped = Math.max(0, Math.min(1, projection))
+        const closest = {
+            lng: lngA + clamped * dx,
+            lat: latA + clamped * dy,
+        }
+        if (metersBetween(p, closest) <= meters) return true
+    }
+    return false
 }
 
 /**

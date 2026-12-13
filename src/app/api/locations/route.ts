@@ -3,9 +3,14 @@ import { createClient } from "@/lib/supabase/server";
 import { geocodeFuzzy } from "@/lib/ors";
 
 export async function GET() {
-  const { data, error } = await (await createClient())
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return NextResponse.json({ error: 'Not logged in' }, { status: 401 });
+
+  const { data, error } = await supabase
     .from('locations')
-    .select('*');
+    .select('*')
+    .eq('uid', user.id);
 
   if (error) return NextResponse.json({ error: error.message }, { status: 400 });
   return NextResponse.json({ locations: data });
@@ -17,7 +22,8 @@ export async function GET() {
  * If the user already has a location with that name, returns it instead.
  */
 export async function POST(request: Request) {
-  const { name } = await request.json();
+  const body = await request.json().catch(() => null);
+  const name = typeof body?.name === 'string' ? body.name : '';
   if (!name?.trim()) return NextResponse.json({ error: 'name required' }, { status: 400 });
 
   const supabase = await createClient();
@@ -47,11 +53,48 @@ export async function POST(request: Request) {
 }
 
 export async function PUT(request: Request) {
-  const { id, ...updates } = await request.json();
-  const { data, error } = await (await createClient())
+  const body = await request.json().catch(() => null);
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return NextResponse.json({ error: 'Send location changes as a JSON object' }, { status: 400 });
+  }
+  const { id, ...updates } = body as { id?: unknown; [key: string]: unknown };
+  if (typeof id !== 'string' || !id) {
+    return NextResponse.json({ error: 'id required' }, { status: 400 });
+  }
+  if (!['name', 'address', 'lat', 'long'].some((key) => Object.prototype.hasOwnProperty.call(updates, key))) {
+    return NextResponse.json({ error: 'No supported location changes supplied' }, { status: 400 });
+  }
+
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return NextResponse.json({ error: 'Not logged in' }, { status: 401 });
+
+  const allowed: Record<string, unknown> = {};
+  for (const key of ['name', 'address', 'lat', 'long']) {
+    if (Object.prototype.hasOwnProperty.call(updates, key)) {
+      const value = updates[key];
+      if (key === 'name' || key === 'address') {
+        if (typeof value !== 'string') {
+          return NextResponse.json({ error: `Invalid ${key}` }, { status: 400 });
+        }
+        if (key === 'name' && !value.trim()) {
+          return NextResponse.json({ error: 'Location name required' }, { status: 400 });
+        }
+      }
+      if ((key === 'lat' || key === 'long') && (
+        typeof value !== 'number' || !Number.isFinite(value)
+      )) {
+        return NextResponse.json({ error: `Invalid ${key}` }, { status: 400 });
+      }
+      allowed[key] = value;
+    }
+  }
+
+  const { data, error } = await supabase
     .from('locations')
-    .update(updates)
+    .update(allowed)
     .eq('id', id)
+    .eq('uid', user.id)
     .select()
     .single();
 

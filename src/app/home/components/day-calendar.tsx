@@ -4,7 +4,6 @@ import * as React from "react"
 import { useEffect, useState } from "react"
 import { format } from "date-fns"
 import {
-  Bus,
   Calendar,
   ChevronDown,
   ChevronLeft,
@@ -40,7 +39,7 @@ import type {
   EventCalendarOccurrence,
 } from "@/components/reui/event-calendar/event-calendar-types"
 import { deduplicateEvents, type IcsEvent } from "@/lib/ics/parseIcs"
-import { lookupBuilding, normalizeName, walkMinutesBetween } from "@/lib/buildings"
+import { lookupBuilding, normalizeName, sameBuilding, walkMinutesBetween } from "@/lib/buildings"
 import { fetchRoute, hasMissed, inCampus } from "@/lib/routing"
 import { useNowMinutes } from "@/lib/use-now"
 import { EVENT_COLOR_OPTIONS, getEventColor } from "@/lib/ics/eventColors"
@@ -207,7 +206,7 @@ function arrivalLeg(
 
   const a = prev.event.data?.building ?? ""
   const b = stop.event.data?.building ?? ""
-  if (a === b) return { kind: "same", label: "Same building" }
+  if (sameBuilding(a, b)) return { kind: "same", label: "Same building" }
 
   const fromBuilding = lookupBuilding(a)
   const toBuilding = lookupBuilding(b)
@@ -814,8 +813,8 @@ export function DayCalendar({
         defaultDate={INITIAL_DATE}
         defaultView="day"
         views={["day", "week", "month"]}
-        dayStartHour={8}
-        dayEndHour={18}
+        dayStartHour={0}
+        dayEndHour={24}
         onEventClick={(occurrence) => setSelectedEvent(occurrence)}
         interactions={{ drag: false, resize: false, selectSlot: false }}
         renderEvent={renderChip}

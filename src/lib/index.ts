@@ -1,4 +1,4 @@
-import { Bike, Bus, Car, PersonStanding } from "lucide-react"
+import { Bike, Car, PersonStanding } from "lucide-react"
 
 export const TRANSPORT = [
   { value: "foot", label: "Walk", icon: PersonStanding },

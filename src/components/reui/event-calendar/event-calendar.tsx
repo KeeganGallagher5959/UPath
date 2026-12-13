@@ -941,7 +941,10 @@ function useEventCalendarState<TData = unknown>(
 ): EventCalendarInstance<TData> {
   const [store] = useState(() => createEventCalendarStore<TData>(options))
   const changed = store.setOptions(options)
+  // The ref records a store option change for the layout effect; it is deliberately updated during render.
+  // eslint-disable-next-line react-hooks/refs
   const changedRef = useRef(false)
+  // eslint-disable-next-line react-hooks/refs
   if (changed) changedRef.current = true
   useLayoutEffect(() => {
     if (changedRef.current) {
@@ -990,6 +993,8 @@ function useEventCalendarSelector<TData = unknown, TSelected = unknown>(
   const isEqual = options?.isEqual ?? Object.is
   const lastRef = useRef<{ value: TSelected } | null>(null)
   const selectorRef = useRef(selector)
+  // Keep the latest selector without forcing a store subscription change.
+  // eslint-disable-next-line react-hooks/refs
   selectorRef.current = selector
 
   const getSnapshot = () => {

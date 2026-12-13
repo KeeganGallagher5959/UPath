@@ -90,8 +90,6 @@ async function eventsToStops(events: IcsEventLite[], signal: AbortSignal): Promi
     if (signal.aborted) break
     const coords = lookupBuilding(event.location) ?? (await geocode(event.location))
     if (!coords) continue
-    const prev = stops.at(-1)
-    if (prev && Math.abs(prev.lng - coords.lng) < 1e-6 && Math.abs(prev.lat - coords.lat) < 1e-6) continue
     stops.push({
       label: lookupBuilding(event.location)?.label ?? event.location.trim(),
       lng: coords.lng,
@@ -198,10 +196,7 @@ export function RouteMap({
 
   // Today only: drop classes missed more than MISSED_AFTER_MIN minutes ago,
   // and route from the user (blue dot) to what's left. Other days: class → class.
-  const [today, setToday] = useState<string | null>(null)
-  useEffect(() => {
-    setToday(localDay(new Date()))
-  }, [])
+  const [today] = useState<string | null>(() => localDay(new Date()))
   const nowMin = useNowMinutes()
   const isToday = day !== null && day === today
   const stops = useMemo(() => {
@@ -211,6 +206,15 @@ export function RouteMap({
     if (!isToday || !here) return visible
     return [{ label: "You", lng: here.lng, lat: here.lat, you: true }, ...visible]
   }, [classStops, here, isToday, nowMin])
+  const routeStops = useMemo(() => {
+    const unique: Stop[] = []
+    for (const stop of stops) {
+      const prev = unique.at(-1)
+      if (prev && Math.abs(prev.lng - stop.lng) < 1e-6 && Math.abs(prev.lat - stop.lat) < 1e-6) continue
+      unique.push(stop)
+    }
+    return unique
+  }, [stops])
 
   useEffect(() => {
     if (!scheduleId || !day) return
@@ -352,8 +356,12 @@ export function RouteMap({
     for (const marker of legMarkersRef.current) marker.remove()
     legMarkersRef.current = []
 
+    const duplicateCounts = new Map<string, number>()
     for (const stop of stops) {
       if (stop.you) continue // GeolocateControl draws the blue dot
+      const positionKey = `${stop.lng.toFixed(6)},${stop.lat.toFixed(6)}`
+      const duplicateIndex = duplicateCounts.get(positionKey) ?? 0
+      duplicateCounts.set(positionKey, duplicateIndex + 1)
 
       // Keep the label inside the map: stops east of center label leftward.
       const anchor = stop.lng > CAMPUS.lng ? "right" : "left"
@@ -371,7 +379,11 @@ export function RouteMap({
       text.textContent = stop.label.replace(/\n/g, " ")
       el.appendChild(text)
 
-      const marker = new maplibregl.Marker({ element: el, anchor })
+      const marker = new maplibregl.Marker({
+        element: el,
+        anchor,
+        offset: [0, duplicateIndex * 24],
+      })
         .setLngLat([stop.lng, stop.lat])
         .addTo(map)
       markersRef.current.push(marker)
@@ -381,26 +393,32 @@ export function RouteMap({
     // not when the user moves, so follow mode isn't knocked off.
     if (fittedRef.current !== classStops) {
       fittedRef.current = classStops
-      if (classStops.length >= 2) {
+      const uniqueClassStops = classStops.filter((stop, index, all) =>
+        all.findIndex((candidate) =>
+          Math.abs(candidate.lng - stop.lng) < 1e-6 &&
+          Math.abs(candidate.lat - stop.lat) < 1e-6
+        ) === index
+      )
+      if (uniqueClassStops.length >= 2) {
         const bounds = new maplibregl.LngLatBounds()
-        for (const stop of classStops) bounds.extend([stop.lng, stop.lat])
+        for (const stop of uniqueClassStops) bounds.extend([stop.lng, stop.lat])
         map.fitBounds(bounds, { padding: 64, duration: 500 })
       } else {
-        const only = classStops[0]
+        const only = uniqueClassStops[0]
         map.easeTo({ center: only ? [only.lng, only.lat] : [CAMPUS.lng, CAMPUS.lat], zoom: 16, duration: 500 })
       }
     }
 
-    if (stops.length < 2) {
+    if (routeStops.length < 2) {
       clearLine()
       return
     }
 
     let cancelled = false
-    const key = `${mode}:${stops.map((s) => `${s.lng},${s.lat}`).join(";")}`
+    const key = `${mode}:${routeStops.map((s) => `${s.lng},${s.lat}`).join(";")}`
     // Clear the old line, then draw nothing until the real route arrives.
     clearLine()
-    fetchRoute(stops, mode)
+    fetchRoute(routeStops, mode)
       .then(({ coordinates, duration_s, legs }) => {
         if (cancelled) return
         routeLineRef.current = coordinates
@@ -410,7 +428,7 @@ export function RouteMap({
         // event's route always stays on top where legs overlap.
         source?.setData({
           type: "FeatureCollection",
-          features: legSlices(coordinates, stops)
+          features: legSlices(coordinates, routeStops)
             .map((slice, index): GeoJSON.Feature<GeoJSON.LineString> => ({
               type: "Feature",
               properties: { color: slice.color, ...legStyle(index, isToday) },
@@ -422,8 +440,8 @@ export function RouteMap({
 
         // Travel time for each leg (in the selected mode), labelled at the leg's midpoint.
         legs.forEach((leg, i) => {
-          const a = stops[i]
-          const b = stops[i + 1]
+          const a = routeStops[i]
+          const b = routeStops[i + 1]
           if (!a || !b) return
 
           const el = document.createElement("div")
@@ -446,9 +464,9 @@ export function RouteMap({
     return () => {
       cancelled = true
     }
-  }, [stops, classStops, styleReady, mode, isToday])
+  }, [stops, routeStops, classStops, styleReady, mode, isToday])
 
-  const routeKey = `${mode}:${stops.map((s) => `${s.lng},${s.lat}`).join(";")}`
+  const routeKey = `${mode}:${routeStops.map((s) => `${s.lng},${s.lat}`).join(";")}`
   const total = minutes?.key === routeKey ? minutes.value : null
 
   return (

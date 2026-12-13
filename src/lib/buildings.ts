@@ -31,6 +31,14 @@ export function lookupBuilding(location: string): Building | null {
     return BUILDINGS.find((b) => b.keys.some((key) => has.includes(key))) ?? null
 }
 
+export function sameBuilding(a: string, b: string): boolean {
+    const from = lookupBuilding(a)
+    const to = lookupBuilding(b)
+    if (from && to) return from.label === to.label
+    if (!from || !to) return false
+    return normalizeName(a) !== "" && normalizeName(a) === normalizeName(b)
+}
+
 const WALK_M_PER_MIN = 78 // ~1.3 m/s
 const PATH_FACTOR = 1.35 // straight-line → walked path
 
