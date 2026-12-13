@@ -56,7 +56,6 @@ const PROFILE: Record<string, string> = {
   foot: "foot-walking",
   bike: "cycling-regular",
   car: "driving-car",
-  bus: "foot-walking",
 };
 
 export type Route = {
@@ -78,7 +77,7 @@ export async function route(
   mode: string,
   accessible = false
 ): Promise<Route> {
-  const isWalking = mode === "foot" || mode === "bus";
+  const isWalking = mode === "foot";
   const profile = accessible && isWalking ? "wheelchair" : (PROFILE[mode] ?? PROFILE.foot);
   const res = await fetch(`${DIRECTIONS_URL}/${profile}/geojson`, {
     method: "POST",

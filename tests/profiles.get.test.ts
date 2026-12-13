@@ -17,10 +17,8 @@ const profile = {
   theme: "dark",
   mode: "bus",
   access: false,
-  push_notifications: true,
-  class_alerts: false,
 };
-const columns = "id, username, theme, mode, access, push_notifications, class_alerts";
+const columns = "id, username, theme, mode, access";
 
 function mockSupabase(
   authenticatedUser: typeof user | null,

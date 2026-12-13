@@ -22,6 +22,7 @@ export async function POST(request: Request) {
   const body = await request.json().catch(() => null);
   const name = typeof body?.name === 'string' ? body.name.trim() : '';
   if (!name) return NextResponse.json({ error: 'name required' }, { status: 400 });
+  if (name.length > 200) return NextResponse.json({ error: 'Schedule name must be 200 characters or fewer' }, { status: 400 });
 
   // empty calendar, written inline so its name matches the row
   const safeName = name.replace(/[\\;,]/g, '\\$&');

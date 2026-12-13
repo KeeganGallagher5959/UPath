@@ -5,7 +5,7 @@ import { route } from "@/lib/ors";
 import { inCampus } from "@/lib/routing";
 
 /**
- * GET /api/routes?from=<location id>&to=<location id>&mode=foot|bike|car|bus
+ * GET /api/routes?from=<location id>&to=<location id>&mode=foot|bike|car
  * Returns duration, distance, and the line to draw between two of the user's
  * locations. Duration/distance are cached in route_cache.
  */
@@ -15,6 +15,9 @@ export async function GET(request: Request) {
   const to = searchParams.get('to');
   const mode = searchParams.get('mode') ?? 'foot';
   if (!from || !to) return NextResponse.json({ error: 'from and to required' }, { status: 400 });
+  if (mode !== 'foot' && mode !== 'bike' && mode !== 'car' && mode !== 'bus') {
+    return NextResponse.json({ error: 'Invalid transport mode' }, { status: 400 });
+  }
 
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
@@ -85,6 +88,9 @@ export async function POST(request: Request) {
 
   if (!Array.isArray(stops) || stops.length < 2 || stops.length > 20) {
     return NextResponse.json({ error: 'Need 2-20 stops' }, { status: 400 });
+  }
+  if (mode !== 'foot' && mode !== 'bike' && mode !== 'car' && mode !== 'bus') {
+    return NextResponse.json({ error: 'Invalid transport mode' }, { status: 400 });
   }
   // Campus only, so the shared ORS key can't be used to route anywhere in the world.
   const valid = stops.every(

@@ -330,6 +330,30 @@ describe("setCalendarName", () => {
 });
 
 describe("deduplicateEvents", () => {
+  it("keeps separate events that use the same location but have different times", () => {
+    const events = parseIcs(SAMPLE).events;
+    if (events.length < 2) throw new Error("sample has no events");
+    const base = events[0];
+    const first = {
+      ...base,
+      id: "first-event",
+      name: "First event",
+      startTime: "09:00",
+      endTime: "10:00",
+      location: "ILC",
+    };
+    const second = {
+      ...base,
+      id: "second-event",
+      name: "Second event",
+      startTime: "10:30",
+      endTime: "11:30",
+      location: "ILC",
+    };
+
+    expect(deduplicateEvents([first, second])).toHaveLength(2);
+  });
+
   it("merges duplicate recurring records and keeps the most common location", () => {
     const events = parseIcs(SAMPLE).events;
     if (events.length === 0) throw new Error("sample has no events");

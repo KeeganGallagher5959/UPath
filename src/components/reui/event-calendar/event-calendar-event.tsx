@@ -443,7 +443,6 @@ function EventCalendarEvent<TData = unknown>({
     "data-selected": isSelected || undefined,
     "data-dragging": isDragging || undefined,
     "data-preview": preview || undefined,
-    "data-past": occurrence.end.getTime() < Date.now() || undefined,
     title: preview || tooltipOn ? undefined : label,
     "aria-label":
       settings.i18n.functions.formatEventAriaLabel?.(

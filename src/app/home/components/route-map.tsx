@@ -6,10 +6,10 @@ import "maplibre-gl/dist/maplibre-gl.css"
 import { cn } from "cn"
 import { TRANSPORT, type TransportMode } from "@/lib"
 import { lookupBuilding, normalizeName } from "@/lib/buildings"
+import { EVENT_COLOR_OPTIONS, getEventColor } from "@/lib/ics/eventColors"
 import { fetchRoute, hasMissed, inCampus, isNearLine, metersBetween } from "@/lib/routing"
 import { useNowMinutes } from "@/lib/use-now"
 
-const MAP_MODES = TRANSPORT.filter((t) => t.value !== "bus")
 
 type Stop = {
   label: string
@@ -19,12 +19,16 @@ type Stop = {
   you?: boolean
   /** Class start time, "HH:MM" local. */
   startTime?: string
+  /** Destination event colour (hex). Tints the leg that leads to this stop. */
+  color?: string
 }
 
 type IcsEventLite = {
   name: string
   location: string
   startTime: string
+  /** ICS COLOR name, e.g. "dodgerblue". */
+  color?: string
 }
 
 const CAMPUS = { lng: -72.5255, lat: 42.3909 }
@@ -67,25 +71,65 @@ async function geocode(location: string): Promise<{ lng: number; lat: number } |
  * class, or at the user's live position when we have it.
  */
 async function eventsToStops(events: IcsEventLite[], signal: AbortSignal): Promise<Stop[]> {
-  const located = events
-    .filter((event) => event.location?.trim())
-    .sort((a, b) => (a.startTime ?? "").localeCompare(b.startTime ?? ""))
+  // Match the calendar's tint: an explicit COLOR name, else a colour picked by
+  // the event's index in the day's list. The API already resolves this to the
+  // calendar's exact colour; the index fallback is only for older payloads.
+  const colored = events.map((event, index) => ({
+    event,
+    color:
+      getEventColor(event.color)?.hex ??
+      EVENT_COLOR_OPTIONS[index % EVENT_COLOR_OPTIONS.length].hex,
+  }))
+
+  const located = colored
+    .filter(({ event }) => event.location?.trim())
+    .sort((a, b) => (a.event.startTime ?? "").localeCompare(b.event.startTime ?? ""))
 
   const stops: Stop[] = []
-  for (const event of located) {
+  for (const { event, color } of located) {
     if (signal.aborted) break
     const coords = lookupBuilding(event.location) ?? (await geocode(event.location))
     if (!coords) continue
-    const prev = stops.at(-1)
-    if (prev && Math.abs(prev.lng - coords.lng) < 1e-6 && Math.abs(prev.lat - coords.lat) < 1e-6) continue
     stops.push({
       label: lookupBuilding(event.location)?.label ?? event.location.trim(),
       lng: coords.lng,
       lat: coords.lat,
       startTime: event.startTime,
+      color,
     })
   }
   return stops
+}
+
+/**
+ * Split the route line into one slice per leg so each can take the colour of
+ * the event it leads to (leg i runs stops[i] → stops[i+1], the destination
+ * event being stops[i+1]). ORS passes through every waypoint, so snapping each
+ * stop to its nearest line vertex recovers the per-leg geometry.
+ */
+function legSlices(coords: [number, number][], stops: Stop[]) {
+  const nearest = (stop: Stop) => {
+    let best = 0
+    let bestD = Infinity
+    for (let i = 0; i < coords.length; i++) {
+      const d = (coords[i][0] - stop.lng) ** 2 + (coords[i][1] - stop.lat) ** 2
+      if (d < bestD) {
+        bestD = d
+        best = i
+      }
+    }
+    return best
+  }
+  const at = stops.map(nearest)
+  const slices: { coordinates: [number, number][]; color: string }[] = []
+  for (let i = 0; i < stops.length - 1; i++) {
+    const from = at[i]
+    const to = Math.max(at[i + 1], from + 1)
+    if (coords[to]) {
+      slices.push({ coordinates: coords.slice(from, to + 1), color: stops[i + 1].color ?? "#3b82f6" })
+    }
+  }
+  return slices
 }
 
 function localDay(date: Date) {
@@ -94,6 +138,15 @@ function localDay(date: Date) {
     String(date.getMonth() + 1).padStart(2, "0"),
     String(date.getDate()).padStart(2, "0"),
   ].join("-")
+}
+
+/**
+ * Leg styling. Today is graded: the leg to the next event is the focal point
+ * and later legs fade. Other days keep every leg at the same weight.
+ */
+function legStyle(index: number, isToday: boolean) {
+  if (!isToday) return { opacity: 1, width: 5 }
+  return { opacity: Math.max(0.3, 1 - index * 0.22), width: index === 0 ? 6 : 4.5 }
 }
 
 /**
@@ -143,10 +196,7 @@ export function RouteMap({
 
   // Today only: drop classes missed more than MISSED_AFTER_MIN minutes ago,
   // and route from the user (blue dot) to what's left. Other days: class → class.
-  const [today, setToday] = useState<string | null>(null)
-  useEffect(() => {
-    setToday(localDay(new Date()))
-  }, [])
+  const [today] = useState<string | null>(() => localDay(new Date()))
   const nowMin = useNowMinutes()
   const isToday = day !== null && day === today
   const stops = useMemo(() => {
@@ -156,6 +206,15 @@ export function RouteMap({
     if (!isToday || !here) return visible
     return [{ label: "You", lng: here.lng, lat: here.lat, you: true }, ...visible]
   }, [classStops, here, isToday, nowMin])
+  const routeStops = useMemo(() => {
+    const unique: Stop[] = []
+    for (const stop of stops) {
+      const prev = unique.at(-1)
+      if (prev && Math.abs(prev.lng - stop.lng) < 1e-6 && Math.abs(prev.lat - stop.lat) < 1e-6) continue
+      unique.push(stop)
+    }
+    return unique
+  }, [stops])
 
   useEffect(() => {
     if (!scheduleId || !day) return
@@ -234,11 +293,7 @@ export function RouteMap({
     map.on("load", () => {
       map.addSource("route", {
         type: "geojson",
-        data: {
-          type: "Feature",
-          properties: {},
-          geometry: { type: "LineString", coordinates: [] },
-        },
+        data: { type: "FeatureCollection", features: [] },
       })
 
       map.addLayer({
@@ -246,7 +301,11 @@ export function RouteMap({
         type: "line",
         source: "route",
         layout: { "line-cap": "round", "line-join": "round" },
-        paint: { "line-color": "#ffffff", "line-width": 9, "line-opacity": 0.9 },
+        paint: {
+          "line-color": "#ffffff",
+          "line-width": ["+", ["get", "width"], 4] as maplibregl.ExpressionSpecification,
+          "line-opacity": ["*", ["get", "opacity"], 0.9] as maplibregl.ExpressionSpecification,
+        },
       })
 
       map.addLayer({
@@ -254,7 +313,11 @@ export function RouteMap({
         type: "line",
         source: "route",
         layout: { "line-cap": "round", "line-join": "round" },
-        paint: { "line-color": "#3b82f6", "line-width": 5 },
+        paint: {
+          "line-color": ["get", "color"] as maplibregl.ExpressionSpecification,
+          "line-width": ["get", "width"] as maplibregl.ExpressionSpecification,
+          "line-opacity": ["get", "opacity"] as maplibregl.ExpressionSpecification,
+        },
       })
 
       setStyleReady(true)
@@ -285,7 +348,7 @@ export function RouteMap({
     const source = map.getSource("route") as maplibregl.GeoJSONSource | undefined
     const clearLine = () => {
       routeLineRef.current = []
-      source?.setData({ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: [] } })
+      source?.setData({ type: "FeatureCollection", features: [] })
     }
 
     for (const marker of markersRef.current) marker.remove()
@@ -293,8 +356,12 @@ export function RouteMap({
     for (const marker of legMarkersRef.current) marker.remove()
     legMarkersRef.current = []
 
+    const duplicateCounts = new Map<string, number>()
     for (const stop of stops) {
       if (stop.you) continue // GeolocateControl draws the blue dot
+      const positionKey = `${stop.lng.toFixed(6)},${stop.lat.toFixed(6)}`
+      const duplicateIndex = duplicateCounts.get(positionKey) ?? 0
+      duplicateCounts.set(positionKey, duplicateIndex + 1)
 
       // Keep the label inside the map: stops east of center label leftward.
       const anchor = stop.lng > CAMPUS.lng ? "right" : "left"
@@ -312,7 +379,11 @@ export function RouteMap({
       text.textContent = stop.label.replace(/\n/g, " ")
       el.appendChild(text)
 
-      const marker = new maplibregl.Marker({ element: el, anchor })
+      const marker = new maplibregl.Marker({
+        element: el,
+        anchor,
+        offset: [0, duplicateIndex * 24],
+      })
         .setLngLat([stop.lng, stop.lat])
         .addTo(map)
       markersRef.current.push(marker)
@@ -322,41 +393,63 @@ export function RouteMap({
     // not when the user moves, so follow mode isn't knocked off.
     if (fittedRef.current !== classStops) {
       fittedRef.current = classStops
-      if (classStops.length >= 2) {
+      const uniqueClassStops = classStops.filter((stop, index, all) =>
+        all.findIndex((candidate) =>
+          Math.abs(candidate.lng - stop.lng) < 1e-6 &&
+          Math.abs(candidate.lat - stop.lat) < 1e-6
+        ) === index
+      )
+      if (uniqueClassStops.length >= 2) {
         const bounds = new maplibregl.LngLatBounds()
-        for (const stop of classStops) bounds.extend([stop.lng, stop.lat])
+        for (const stop of uniqueClassStops) bounds.extend([stop.lng, stop.lat])
         map.fitBounds(bounds, { padding: 64, duration: 500 })
       } else {
-        const only = classStops[0]
+        const only = uniqueClassStops[0]
         map.easeTo({ center: only ? [only.lng, only.lat] : [CAMPUS.lng, CAMPUS.lat], zoom: 16, duration: 500 })
       }
     }
 
-    if (stops.length < 2) {
+    if (routeStops.length < 2) {
       clearLine()
       return
     }
 
     let cancelled = false
-    const key = `${mode}:${stops.map((s) => `${s.lng},${s.lat}`).join(";")}`
+    const key = `${mode}:${routeStops.map((s) => `${s.lng},${s.lat}`).join(";")}`
     // Clear the old line, then draw nothing until the real route arrives.
     clearLine()
-    fetchRoute(stops, mode)
+    fetchRoute(routeStops, mode)
       .then(({ coordinates, duration_s, legs }) => {
         if (cancelled) return
         routeLineRef.current = coordinates
-        source?.setData({ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates } })
+        // One line feature per leg, coloured by the event it leads to. Today's
+        // first leg is the focal point; later legs fade out. Features paint in
+        // array order (last = top), so emit legs last-to-first: the first
+        // event's route always stays on top where legs overlap.
+        source?.setData({
+          type: "FeatureCollection",
+          features: legSlices(coordinates, routeStops)
+            .map((slice, index): GeoJSON.Feature<GeoJSON.LineString> => ({
+              type: "Feature",
+              properties: { color: slice.color, ...legStyle(index, isToday) },
+              geometry: { type: "LineString", coordinates: slice.coordinates },
+            }))
+            .reverse(),
+        })
         setMinutes({ key, value: Math.max(1, Math.round(duration_s / 60)) })
 
         // Travel time for each leg (in the selected mode), labelled at the leg's midpoint.
         legs.forEach((leg, i) => {
-          const a = stops[i]
-          const b = stops[i + 1]
+          const a = routeStops[i]
+          const b = routeStops[i + 1]
           if (!a || !b) return
 
           const el = document.createElement("div")
           el.className =
             "whitespace-nowrap rounded-full bg-card/95 px-2 py-0.5 text-[11px] font-semibold text-foreground shadow backdrop-blur"
+          el.style.borderLeft = `3px solid ${b.color ?? "#3b82f6"}`
+          // Later legs fade with their line so the next leg stays the focus.
+          el.style.opacity = String(legStyle(i, isToday).opacity)
           el.textContent = `${leg.minutes} min`
           const marker = new maplibregl.Marker({ element: el, anchor: "center" })
             .setLngLat([(a.lng + b.lng) / 2, (a.lat + b.lat) / 2])
@@ -371,9 +464,9 @@ export function RouteMap({
     return () => {
       cancelled = true
     }
-  }, [stops, classStops, styleReady, mode])
+  }, [stops, routeStops, classStops, styleReady, mode, isToday])
 
-  const routeKey = `${mode}:${stops.map((s) => `${s.lng},${s.lat}`).join(";")}`
+  const routeKey = `${mode}:${routeStops.map((s) => `${s.lng},${s.lat}`).join(";")}`
   const total = minutes?.key === routeKey ? minutes.value : null
 
   return (
@@ -390,7 +483,7 @@ export function RouteMap({
         role="radiogroup"
         aria-label="Travel mode"
       >
-        {MAP_MODES.map(({ value, label, icon: Icon }) => {
+        {TRANSPORT.map(({ value, label, icon: Icon }) => {
           const selected = value === mode
           return (
             <button

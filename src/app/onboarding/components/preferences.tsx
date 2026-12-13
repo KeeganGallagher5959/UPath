@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { Accessibility, PersonStanding } from "lucide-react"
+import { Accessibility } from "lucide-react"
 import { useTheme } from "next-themes"
 import { cn } from "cn"
 
@@ -18,7 +18,7 @@ const THEMES = [
   { value: "system", label: "System", swatch: "linear-gradient(135deg, #ffffff 50%, #1f2d3d 50%)" },
 ] as const
 
-type PreferenceKey = "wheelchair" | "alerts" | "push"
+type PreferenceKey = "wheelchair"
 
 const PREFERENCES: {
   key: PreferenceKey
@@ -26,8 +26,6 @@ const PREFERENCES: {
   icon: React.ElementType
 }[] = [
   { key: "wheelchair", label: "Wheelchair-accessible routes", icon: Accessibility },
-  { key: "alerts", label: "Leave-for-class alerts", icon: PersonStanding },
-  { key: "push", label: "Push notifications", icon: PersonStanding },
 ]
 
 /** Step 2 of onboarding — transport mode, theme, and accessibility prefs. */
@@ -37,8 +35,6 @@ export function Preferences({ onContinue }: { onContinue: () => void }) {
   const [theme, setTheme] = React.useState<(typeof THEMES)[number]["value"]>("system")
   const [prefs, setPrefs] = React.useState<Record<PreferenceKey, boolean>>({
     wheelchair: false,
-    alerts: true,
-    push: true,
   })
 
   // Save the choices to the profile. If saving fails, still continue:
@@ -52,8 +48,6 @@ export function Preferences({ onContinue }: { onContinue: () => void }) {
           theme,
           mode: transport,
           access: prefs.wheelchair,
-          class_alerts: prefs.alerts,
-          push_notifications: prefs.push,
         }),
       })
     } catch {
