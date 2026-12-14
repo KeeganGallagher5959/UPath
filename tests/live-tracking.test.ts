@@ -3,7 +3,7 @@ import { MAX_ACCURACY_M, metersBetween, nextLivePosition } from "@/lib/routing";
 
 const LAT = 42.391;
 const ROUTE: [number, number][] = [[-72.5259, LAT], [-72.5159, LAT]];
-const START = { lng: -72.549, lat: LAT };
+const START = { lng: -72.5249, lat: LAT };
 const reading = (lng: number, lat: number, accuracy = 10) => ({ lng, lat, accuracy });
 
 describe("Live position tracking", () => {
