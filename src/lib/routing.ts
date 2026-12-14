@@ -110,3 +110,22 @@ export async function fetchRoute(
         })),
     }
 }
+
+
+export const MAX_ACCURACY_M = 50
+export const MIN_MOVE_M = 30
+export const OFF_ROUTE_M = 40
+
+
+export function nextLivePosition(
+    prev: Point | null,
+    reading: { lng: number; lat: number; accuracy: number },
+    routeLine: [number, number][]
+): Point | null {
+    const next = { lng: reading.lng, lat: reading.lat }
+    if (!inCampus(next)) return prev
+    if (!prev) return next
+    if (reading.accuracy > MAX_ACCURACY_M) return prev
+    if (metersBetween(prev, next) < MIN_MOVE_M) return prev
+    return isNearLine(next, routeLine, OFF_ROUTE_M) ? prev : next
+}

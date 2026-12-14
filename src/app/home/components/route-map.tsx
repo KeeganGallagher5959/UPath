@@ -7,7 +7,7 @@ import { cn } from "cn"
 import { TRANSPORT, type TransportMode } from "@/lib"
 import { lookupBuilding, normalizeName } from "@/lib/buildings"
 import { EVENT_COLOR_OPTIONS, getEventColor } from "@/lib/ics/eventColors"
-import { fetchRoute, hasMissed, inCampus, isNearLine, metersBetween } from "@/lib/routing"
+import { fetchRoute, hasMissed, nextLivePosition } from "@/lib/routing"
 import { useNowMinutes } from "@/lib/use-now"
 
 
@@ -35,12 +35,7 @@ const CAMPUS = { lng: -72.5255, lat: 42.3909 }
 
 const STYLE_URL = "https://tiles.openfreemap.org/styles/liberty"
 
-// Live tracking tuning.
-const MAX_ACCURACY_M = 50 // ignore GPS readings worse than this (common indoors)
-const MIN_MOVE_M = 30 // ignore tiny moves / GPS jitter
-const OFF_ROUTE_M = 40 // farther than this from the line = off route, so reroute
 
-// Known campus buildings live in `@/lib/buildings` (shared with the calendar).
 
 // Geocoded names cached for the session.
 const geocodeCache = new Map<string, { lng: number; lat: number } | null>()
@@ -275,15 +270,12 @@ export function RouteMap({
 
     geolocate.on("geolocate", (e: GeolocationPosition) => {
       setLocationError(false)
-      const next = { lng: e.coords.longitude, lat: e.coords.latitude }
-      if (!inCampus(next)) return
-      setHere((prev) => {
-        if (!prev) return next // first reading: use it even if rough, better than no route
-        if (e.coords.accuracy > MAX_ACCURACY_M) return prev
-        if (metersBetween(prev, next) < MIN_MOVE_M) return prev
-        // Like Google Maps: keep the route while you follow it, reroute when you leave it.
-        return isNearLine(next, routeLineRef.current, OFF_ROUTE_M) ? prev : next
-      })
+      const reading = {
+        lng: e.coords.longitude,
+        lat: e.coords.latitude,
+        accuracy: e.coords.accuracy,
+      }
+      setHere((prev) => nextLivePosition(prev, reading, routeLineRef.current))
     })
     geolocate.on("error", () => setLocationError(true))
 
