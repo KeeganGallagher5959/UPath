@@ -590,10 +590,20 @@ function updateOccurrence(
     }
 
     const overriddenIds = new Set(overrides.map(({ event }) => event.id));
+    const [selectedDate, selectedTime = existing.startTime] = occurrenceDate.split("T");
+    const overrideFields = touch.timing
+        ? fields
+        : {
+            ...fields,
+            startDate: selectedDate,
+            startTime: selectedTime,
+            allDay: existing.allDay,
+            durationMinutes: existing.durationMinutes,
+        };
     const newOverrides = [...seriesIds]
         .filter((uid) => !overriddenIds.has(uid))
         .map((uid) =>
-            buildOccurrenceLines(fields, uid, occurrenceDate, segmentByUid.get(uid), existing.allDay),
+            buildOccurrenceLines(overrideFields, uid, occurrenceDate, segmentByUid.get(uid), existing.allDay),
         );
     if (newOverrides.length > 0) {
         const endIndex = lines.map((line) => line.trim().toUpperCase()).lastIndexOf("END:VCALENDAR");

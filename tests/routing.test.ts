@@ -143,10 +143,13 @@ describe("Campus and geometry helpers", () => {
 
 describe("Route response handling", () => {
     it("rejects a non-successful routing response", async () => {
-        global.fetch = jest.fn(async () => new Response("upstream unavailable", { status: 502 })) as unknown as typeof fetch;
+        global.fetch = jest.fn(async () => new Response(
+            JSON.stringify({ error: "Directions failed for wheelchair: 502" }),
+            { status: 502, headers: { "Content-Type": "application/json" } },
+        )) as unknown as typeof fetch;
 
         await expect(fetchRoute([ILC, ISENBERG], "foot"))
-            .rejects.toThrow("Routing failed: 502");
+            .rejects.toThrow("Routing failed: 502: Directions failed for wheelchair: 502");
     });
 
     it("rejects a successful response with no usable coordinates", async () => {

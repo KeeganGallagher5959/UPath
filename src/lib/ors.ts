@@ -79,21 +79,36 @@ export async function route(
 ): Promise<Route> {
   const isWalking = mode === "foot";
   const profile = accessible && isWalking ? "wheelchair" : (PROFILE[mode] ?? PROFILE.foot);
-  const res = await fetch(`${DIRECTIONS_URL}/${profile}/geojson`, {
-    method: "POST",
-    headers: { Authorization: apiKey(), "Content-Type": "application/json" },
-    body: JSON.stringify({ coordinates: points.map((p) => [p.long, p.lat]) }),
-  });
-  if (!res.ok) throw new Error(`Directions failed: ${res.status}`);
+  const profiles = accessible && isWalking
+    ? ["wheelchair", "foot-walking"]
+    : [profile];
+  let lastError = "Directions failed";
 
-  const feature = (await res.json()).features?.[0];
-  if (!feature) throw new Error("No route returned");
+  for (const candidate of profiles) {
+    const res = await fetch(`${DIRECTIONS_URL}/${candidate}/geojson`, {
+      method: "POST",
+      headers: { Authorization: apiKey(), "Content-Type": "application/json" },
+      body: JSON.stringify({ coordinates: points.map((p) => [p.long, p.lat]) }),
+    });
+    if (!res.ok) {
+      lastError = `Directions failed for ${candidate}: ${res.status}`;
+      continue;
+    }
 
-  const segments: { duration?: number; distance?: number }[] = feature.properties.segments ?? [];
-  return {
-    duration_s: feature.properties.summary.duration ?? 0,
-    distance_m: feature.properties.summary.distance ?? 0,
-    coordinates: feature.geometry.coordinates,
-    legs: segments.map((s) => ({ duration_s: s.duration ?? 0, distance_m: s.distance ?? 0 })),
-  };
+    const feature = (await res.json()).features?.[0];
+    if (!feature) {
+      lastError = `No route returned for ${candidate}`;
+      continue;
+    }
+
+    const segments: { duration?: number; distance?: number }[] = feature.properties.segments ?? [];
+    return {
+      duration_s: feature.properties.summary.duration ?? 0,
+      distance_m: feature.properties.summary.distance ?? 0,
+      coordinates: feature.geometry.coordinates,
+      legs: segments.map((s) => ({ duration_s: s.duration ?? 0, distance_m: s.distance ?? 0 })),
+    };
+  }
+
+  throw new Error(lastError);
 }
