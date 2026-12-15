@@ -42,6 +42,31 @@ function settingsRequest(body: Record<string, unknown>) {
 }
 
 describe("Settings API (save profile settings)", () => {
+    it("rejects malformed and non-object JSON bodies", async () => {
+        mockSupabase({ id: "user-123", email: "student@umass.edu" }, { data: null, error: null });
+
+        const malformed = new Request("http://localhost:3000/api/profiles", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: "not json",
+        });
+        expect((await PUT(malformed)).status).toBe(400);
+        expect((await PUT(new Request("http://localhost:3000/api/profiles", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify([]),
+        }))).status).toBe(400);
+    });
+
+    it("rejects invalid theme, mode, accessibility, and empty changes", async () => {
+        mockSupabase({ id: "user-123", email: "student@umass.edu" }, { data: null, error: null });
+
+        expect((await PUT(settingsRequest({ theme: "blue" }))).status).toBe(400);
+        expect((await PUT(settingsRequest({ mode: "teleport" }))).status).toBe(400);
+        expect((await PUT(settingsRequest({ access: "yes" }))).status).toBe(400);
+        expect((await PUT(settingsRequest({}))).status).toBe(400);
+    });
+
     it("rejects saving when not logged in", async () => {
         const { fromMock } = mockSupabase(null, { data: null, error: null });
 

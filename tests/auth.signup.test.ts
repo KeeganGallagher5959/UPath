@@ -7,6 +7,17 @@ jest.mock("@/lib/supabase/server", () => ({
 }));
 
 describe("Signup API", () => {
+    it("rejects missing JSON fields", async () => {
+        const response = await POST(new Request("http://localhost:3000/api/auth/signup", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({}),
+        }));
+
+        expect(response.status).toBe(400);
+        expect(await response.json()).toEqual({ error: "Accept UMass email only." });
+    });
+
     it("rejects non-UMass email addresses", async () => {
         const request = new Request(
             "http://localhost:3000/api/auth/signup",
@@ -151,6 +162,30 @@ describe("Signup API", () => {
 
         expect(response.status).toBe(401);
         expect(data.error).toBe("User already registered");
+    });
+
+    it("returns 500 when signup succeeds without creating a session", async () => {
+        const signUpMock = jest.fn(async () => ({
+            data: { session: null },
+            error: null,
+        }));
+        jest.mocked(createClient).mockResolvedValue({
+            auth: { signUp: signUpMock },
+        } as unknown as Awaited<ReturnType<typeof createClient>>);
+
+        const response = await POST(new Request("http://localhost:3000/api/auth/signup", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                email: "student@umass.edu",
+                password: "password123",
+            }),
+        }));
+
+        expect(response.status).toBe(500);
+        expect(await response.json()).toEqual({
+            error: "Signup succeed but no session created.",
+        });
     });
 
 });
