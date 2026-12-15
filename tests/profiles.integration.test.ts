@@ -8,8 +8,9 @@ const supabaseAnonKey =
 const appUrl = process.env.TEST_APP_URL ?? "http://localhost:3000";
 
 const requiredEnvironment = supabaseUrl && supabaseAnonKey;
+const integrationDescribe = requiredEnvironment ? describe : describe.skip;
 
-describe("profiles API integration", () => {
+integrationDescribe("profiles API integration", () => {
   it(
     "reads the seeded profile through Supabase with the authenticated user",
     async () => {

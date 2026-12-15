@@ -6,9 +6,15 @@ import {
     isNearLine,
     metersBetween,
     minutesOfDay,
+    nextLivePosition,
     startMode,
 } from "@/lib/routing";
-import { sameBuilding } from "@/lib/buildings";
+import {
+    lookupBuilding,
+    normalizeName,
+    sameBuilding,
+    walkMinutesBetween,
+} from "@/lib/buildings";
 
 const ILC = { lng: -72.5259, lat: 42.391 };
 const ISENBERG = { lng: -72.5249, lat: 42.3868 };
@@ -112,6 +118,20 @@ describe("Time helpers", () => {
 });
 
 describe("Campus and geometry helpers", () => {
+    it("normalizes names and looks up known buildings", () => {
+        expect(normalizeName("  ILC S131!! ")).toBe("ilc s131");
+        expect(normalizeName("")).toBe("");
+        expect(lookupBuilding("Integrated Learning Center N101")?.label).toBe("ILC");
+        expect(lookupBuilding("  ")?.label).toBeUndefined();
+        expect(lookupBuilding("Unknown Hall")).toBeNull();
+        expect(sameBuilding("", "")).toBe(false);
+    });
+
+    it("estimates a minimum walking duration", () => {
+        expect(walkMinutesBetween(ILC, ILC)).toBe(3);
+        expect(walkMinutesBetween(ILC, ISENBERG)).toBeGreaterThanOrEqual(3);
+    });
+
     it("recognizes different location strings for the same building", () => {
         expect(sameBuilding("ILC S131", "Integrated Learning Center N101")).toBe(true);
         expect(sameBuilding("LGRT 201", "Morrill 101")).toBe(false);
@@ -139,9 +159,61 @@ describe("Campus and geometry helpers", () => {
         expect(isNearLine({ lng: -72.525, lat: 42.390 }, [], 100)).toBe(false);
         expect(isNearLine({ lng: -72.525, lat: 42.390 }, line, -1)).toBe(false);
     });
+
+    it("checks a single route vertex and repeated route vertices", () => {
+        const vertex: [number, number][] = [[-72.525, 42.390]];
+        expect(isNearLine({ lng: -72.525, lat: 42.390 }, vertex, 100)).toBe(true);
+        expect(isNearLine({ lng: -72.52, lat: 42.390 }, vertex, 100)).toBe(false);
+
+        const repeated: [number, number][] = [[-72.525, 42.390], [-72.525, 42.390]];
+        expect(isNearLine({ lng: -72.525, lat: 42.390 }, repeated, 100)).toBe(true);
+        expect(isNearLine({ lng: -72.52, lat: 42.390 }, repeated, 100)).toBe(false);
+    });
+});
+
+describe("Live position filtering", () => {
+    const routeLine: [number, number][] = [[-72.526, 42.390], [-72.524, 42.390]];
+    const previous = { lng: -72.525, lat: 42.390 };
+
+    it("keeps the previous position outside campus or before the first reading", () => {
+        expect(nextLivePosition(previous, { lng: -72.57, lat: 42.39, accuracy: 10 }, routeLine)).toBe(previous);
+        expect(nextLivePosition(null, { lng: -72.525, lat: 42.390, accuracy: 10 }, routeLine))
+            .toEqual({ lng: -72.525, lat: 42.390 });
+    });
+
+    it("rejects inaccurate readings and readings below the minimum movement", () => {
+        expect(nextLivePosition(previous, { lng: -72.524, lat: 42.390, accuracy: 51 }, routeLine)).toBe(previous);
+        expect(nextLivePosition(previous, { lng: -72.5251, lat: 42.390, accuracy: 10 }, routeLine)).toBe(previous);
+    });
+
+    it("accepts valid off-route and rejects valid on-route position changes", () => {
+        expect(nextLivePosition(previous, { lng: -72.51, lat: 42.390, accuracy: 10 }, routeLine))
+            .toEqual({ lng: -72.51, lat: 42.390 });
+        expect(nextLivePosition(previous, { lng: -72.5245, lat: 42.390, accuracy: 10 }, routeLine))
+            .toBe(previous);
+    });
 });
 
 describe("Route response handling", () => {
+    it("handles malformed JSON in a failed routing response", async () => {
+        global.fetch = jest.fn(async () => new Response("not json", {
+            status: 503,
+            headers: { "Content-Type": "application/json" },
+        })) as unknown as typeof fetch;
+
+        await expect(fetchRoute([ILC, ISENBERG], "foot"))
+            .rejects.toThrow("Routing failed: 503");
+    });
+
+    it("handles malformed JSON in a successful routing response", async () => {
+        global.fetch = jest.fn(async () => new Response("not json", {
+            status: 200,
+        })) as unknown as typeof fetch;
+
+        await expect(fetchRoute([ILC, ISENBERG], "bike"))
+            .rejects.toThrow("No route returned");
+    });
+
     it("rejects a non-successful routing response", async () => {
         global.fetch = jest.fn(async () => new Response(
             JSON.stringify({ error: "Directions failed for wheelchair: 502" }),

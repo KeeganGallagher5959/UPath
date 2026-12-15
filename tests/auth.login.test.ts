@@ -8,6 +8,19 @@ jest.mock("@/lib/supabase/server", () => ({
 }));
 
 describe("Login API", () => {
+    it("rejects missing credentials", async () => {
+        const response = await POST(new Request("http://localhost:3000/api/auth/login", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ email: "", password: "" }),
+        }));
+
+        expect(response.status).toBe(400);
+        expect(await response.json()).toEqual({
+            error: "Please enter your email and password.",
+        });
+    });
+
     it("rejects incorrect credentials", async () => {
         const signInMock = jest.fn(
             async (_credentials: { email: string; password: string }) => ({
