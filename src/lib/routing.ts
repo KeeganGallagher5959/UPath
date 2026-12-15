@@ -96,9 +96,13 @@ export async function fetchRoute(
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ stops: stops.map(({ lng, lat }) => ({ lng, lat })), mode }),
     })
-    if (!res.ok) throw new Error(`Routing failed: ${res.status}`)
+    const payload = await res.json().catch(() => null)
+    if (!res.ok) {
+        const detail = typeof payload?.error === "string" ? `: ${payload.error}` : ""
+        throw new Error(`Routing failed: ${res.status}${detail}`)
+    }
 
-    const route = (await res.json())?.route
+    const route = payload?.route
     const coordinates = route?.coordinates
     if (!Array.isArray(coordinates) || coordinates.length < 2) throw new Error("No route returned")
 
