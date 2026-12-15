@@ -262,7 +262,6 @@ export default function Settings() {
                             </>
                         )}
                     </div>
-                    <Button variant='outline' className='shrink-0 rounded-xl'>Edit</Button>
                 </div>
             </Card>
 

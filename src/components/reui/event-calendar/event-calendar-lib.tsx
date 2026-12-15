@@ -492,7 +492,7 @@ function defaultEventOrder(
   )
 }
 
-function buildEventIndex<TData>(
+export function buildEventIndex<TData>(
   events: CalendarEvent<TData>[],
   visibleRange: EventCalendarDateRange,
   opts: BuildIndexOptions<TData>
@@ -514,8 +514,11 @@ function buildEventIndex<TData>(
 
   const occurrences: EventCalendarOccurrence<TData>[] = []
   for (const event of events) {
-    const replaced = overrideTimes.get(event.id)
-    const excluded = new Set(event.excludedOccurrences?.map((date) => date.getTime()) ?? [])
+    const isOverride = Boolean(event.recurringEventId)
+    const replaced = isOverride ? undefined : overrideTimes.get(event.id)
+    const excluded = isOverride
+      ? new Set<number>()
+      : new Set(event.excludedOccurrences?.map((date) => date.getTime()) ?? [])
     const custom = opts.getOccurrences?.(event, visibleRange, { timeZone })
     if (custom) {
       custom.forEach((occ, i) => {

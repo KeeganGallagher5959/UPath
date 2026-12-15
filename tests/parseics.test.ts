@@ -694,6 +694,35 @@ END:VCALENDAR`;
     expect(deduplicateEvents(events)).toHaveLength(1);
   });
 
+  it("keeps a name-only occurrence override on the selected date", () => {
+    const text = `BEGIN:VCALENDAR
+BEGIN:VEVENT
+UID:weekly-class
+DTSTART:20260907T090000
+DURATION:PT1H
+RRULE:FREQ=WEEKLY;BYDAY=MO;UNTIL=20261214
+SUMMARY:Weekly class
+END:VEVENT
+END:VCALENDAR`;
+
+    const updated = updateEvent(text, "weekly-class", {
+      scope: "occurrence",
+      occurrenceDate: "2026-09-14T09:00",
+      name: "One changed class",
+    });
+
+    expect(updated.ok).toBe(true);
+    if (!updated.ok) return;
+    const events = parseIcs(updated.text).events;
+    const override = events.find((event) => event.recurrenceId);
+    expect(override).toMatchObject({
+      name: "One changed class",
+      startDate: "2026-09-14",
+      startTime: "09:00",
+      recurrenceId: "2026-09-14T09:00",
+    });
+  });
+
   it("edits one recurring occurrence without changing the rest of the series", () => {
     const text = `BEGIN:VCALENDAR
 BEGIN:VEVENT
