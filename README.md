@@ -1,101 +1,83 @@
-# UPath
+# UPath 
 
 Team Atomic 320 Project Repo.
 
-UPath is a web app that helps UMass Amherst students plan travel between their classes. Users import an .ics calendar file (or build a schedule by hand) and see routes between campus locations by walking, bike, bus or car.
+UPath is a web app that helps UMass Amherst students plan travel between their classes. Users import an .ics calendar file (or build a schedule by hand) and see routes between campus locations by walking, biking, or car.  
 
-Tech stack: Next.js 16, React 19, TypeScript, Supabase (PostgreSQL + Auth), Tailwind CSS, MapLibre GL JS, OpenRouteService, Jest.
+Tech stack: Next.js 16, React 19, TypeScript, Supabase (PostgreSQL + Auth), Tailwind CSS, MapLibre GL JS, OpenRouteService, Jest. 
 
 ## Prerequisites
-
 - [Node.js](https://nodejs.org/) 20.9 or newer (includes npm)
-- [Docker Desktop](https://www.docker.com/products/docker-desktop/), installed and running
 
-The Supabase CLI is installed with the project's dev dependencies, so run it with `npx supabase`.
+- Access to the team's hosted Supabase development project
+
+
+No local Supabase server or Docker is needed
 
 ## Install
 
 ```powershell
+
 git clone https://github.com/KeeganGallagher5959/UPath.git
+
 cd UPath
+
 npm install
+
 ```
 
-## Local Supabase database
 
-Make sure Docker Desktop is running, then start the local Supabase services and apply
-the migrations:
+## Supabase project
 
-```powershell
-npx supabase start
-npx supabase migration up --local
-```
-To open local Supabase studio for dashboard, follows the [Development Tools] Studio URL.
+Use the team's development project for development. Sign in to the [Supabase Dashboard](https://supabase.com/dashboard) and open the team project. Under **Project Settings → API Keys**, copy:
 
-To load the mock data (local only, never run it against the remote project), reset the local database. This re-applies the migrations and runs `supabase/seeds/init_seed.sql`:
 
-```powershell
-npx supabase db reset
-```
+- The **Project URL** for `NEXT_PUBLIC_SUPABASE_URL`.
 
-Mock accounts (password for all: `password123`):
-- mock.alex@umass.edu
-- mock.sam@umass.edu
-- mock.jordan@umass.edu
+- The **anon/public** key (or **publishable** key, if that's what the dashboard provides) for `NEXT_PUBLIC_SUPABASE_ANON_KEY`.
 
-To stop the local Supabase services when finished, run:
+- The **service_role/secret** key for `SUPABASE_SERVICE_ROLE_KEY`. This is a server-only secret; never share it publicly or put it in a `NEXT_PUBLIC_` variable.
 
-```powershell
-npx supabase stop
-```
 
-To add changes to the schema:
+If you cannot see the project or its keys, ask a project owner to grant you access. See [Supabase API keys documentation](https://supabase.com/docs/guides/api/api-keys) for details.
 
-```powershell
-npx supabase migration new add_desc_here
-```
 
-Then add changes only to new sql file.
+## Local app development
+Create a `.env.local` file in the project root. Replace each placeholder with the matching value from the dashboard and your OpenRouteService account:
 
-## Local app dev's server
-Make sure a '.env.local' is in project root.
 
-```powershell
-NEXT_PUBLIC_SUPABASE_URL=<API URL>
-NEXT_PUBLIC_SUPABASE_ANON_KEY=<local anon key>
-SUPABASE_SERVICE_ROLE_KEY=<local service_role key>
+```dotenv
+NEXT_PUBLIC_SUPABASE_URL=<project URL>
+
+NEXT_PUBLIC_SUPABASE_ANON_KEY=<anon key>
+
+SUPABASE_SERVICE_ROLE_KEY=<service_role key>
+
 ORS_API_KEY=<OpenRouteService API key>
 ```
 
-- Get the first three values by running `npx supabase status -o env` and copying `API_URL`, `ANON_KEY` and `SERVICE_ROLE_KEY`.
+
 - `ORS_API_KEY`: create a free account at [openrouteservice.org](https://openrouteservice.org/dev/#/signup) and copy the key from your dashboard. It is needed for locations and routing.
 
-Start local Supabase, then run:
+Keep `.env.local` private; never expose or commit the service role key. Then run the app:
 
 ```powershell
 npm run dev
 ```
 
-Open http://localhost:3000 and log in with one of the mock accounts.
 
-Do `Ctrl + C` on its terminal to stop the app.
+Open [http://localhost:3000](http://localhost:3000) and log in with an account registered in the configured hosted Supabase project.
+
+
+Do `Ctrl + C` on its terminal to stop the app.  
 
 ## Testing
-
-Unit and API tests (Supabase is mocked, so no database or running app is needed):
-
+Unit and API tests:
 ```powershell
 npx jest --testPathIgnorePatterns=integration
 ```
 
-Database integration test (needs local Supabase seeded with `npx supabase db reset` and `npm run dev` running in a second terminal):
-
-```powershell
-npm run test:profiles
-```
-
 ## Linting
-
 ```powershell
 npm run lint
 ```
